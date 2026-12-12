@@ -1,5 +1,7 @@
 import type { BuildingBlueprint, BuildingState, BuildingType, CellCoord, Team, UnitType } from '../game/types';
 
+export const maxBuildingTier = (type: BuildingType) => type === 'ARCHER_TOWER' ? 2 : 3;
+
 export interface BuildingFootprint {
   width: number;
   height: number;
@@ -22,7 +24,7 @@ const BUILDING_CATALOG: Record<BuildingType, BuildingBlueprint> = {
     name: 'Archer Tower',
     unlockCost: 3,
     placementCost: 3,
-    maxHp: 100,
+    maxHp: 42,
     aggroRange: 10,
     attackDamage: 4,
     attackRange: 10,
@@ -35,11 +37,11 @@ const BUILDING_CATALOG: Record<BuildingType, BuildingBlueprint> = {
   GOBLIN_CAVE: {
     type: 'GOBLIN_CAVE',
     name: 'Goblin Cave',
-    unlockCost: 10,
-    placementCost: 10,
-    maxHp: 200,
+    unlockCost: 3,
+    placementCost: 6,
+    maxHp: 55,
     aggroRange: 10,
-    footprint: { width: 10, height: 10 },
+    footprint: { width: 3, height: 3 },
     color: '#725437',
   },
 };
@@ -72,7 +74,7 @@ const getBuildingTierMultiplier = (buildingType: BuildingType, tier: number): nu
   return safeTier;
 };
 
-export const getKnightDamageReductionPctForTier = (tier: number): number => Math.max(0, Math.floor(tier) - 1) * 0.1;
+export const getKnightDamageReductionPctForTier = (tier: number): number => Math.min(0.7, Math.max(0, Math.floor(tier) - 1) * 0.1);
 
 export const getBuildingSpawnInfo = (buildingType: BuildingType, tier: number): BuildingSpawnInfo | null => {
   if (buildingType !== 'GOBLIN_CAVE') return null;

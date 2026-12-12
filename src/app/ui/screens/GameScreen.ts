@@ -1,1849 +1,636 @@
-import { GAME_CONFIG } from '../../../engine/config/gameConfig';
-import { getUpgradeAllSummary } from '../../../engine/game/upgrades';
-import { buildBuildingTooltipText, buildUnitTooltipText, formatHp } from './game/gameText';
-import type { GameAction } from '../../../engine/game/actions';
-import type { BuildingType, GameState, RoundUnitSummary, UnitType, CellCoord, Race } from '../../../engine/game/types';
-import { createInitialGameState } from '../../../engine/game/initialState';
-import { gameReducer } from '../../../engine/game/reducer';
-import { getRaceBuildingTypes, getRaceUnitTypes } from '../../../engine/game/races';
-import {
-  getPlacementFootprint,
-  getPlacementOffsets,
-  getUnitBlueprint,
-  getUnitFootprint,
-  getUnitMoveSpeed,
-  getUnitStats,
-} from '../../../engine/game/unitCatalog';
-import {
-  getBuildingAttackStats,
-  getBuildingBlueprint,
-  getBuildingFootprint,
-  getBuildingSpawnInfo,
-  getBuildingStats,
-  getKnightDamageReductionPctForTier,
-} from '../../../engine/game/buildingCatalog';
-import { toRoman, xpRequiredForTier } from '../../../engine/game/xp';
-import { GameLoop } from '../../../engine/runtime/GameLoop';
-import { CanvasInput } from '../../../presentation/input/CanvasInput';
-import { CanvasRenderer } from '../../../presentation/rendering/CanvasRenderer';
-import { Store } from '../../../engine/state/Store';
-import { Button } from '../atoms/Button';
-import { Tooltip } from '../atoms/Tooltip';
 import type { Screen } from '../Screen';
-import { getBuildingAt, getCellZone, getUnitAt, isEnemyFlankCell, isPlayerFlankCell } from '../../../engine/game/grid';
-import { playSfx, setMatchActive } from '../audio';
+import { CanvasRenderer } from '../../../presentation/rendering/CanvasRenderer';
+import type { Actor } from '../../../presentation/rendering/renderTheme';
+import { bindRecruitDrag } from '../../../presentation/input/RecruitInput';
+import { bindCanvas } from '../../../presentation/input/CanvasInput';
+import { pieceAt } from '../../../presentation/input/GameCanvasInteractor';
+import type { GameState, CellCoord } from '../../../engine/game/types';
+import { GAME_CONFIG } from '../../../engine/config/gameConfig';
+import { gameReducer } from '../../../engine/game/reducer';
+import { Recording } from '../../../engine/game/recording';
+import { muster, resolve, swear, type Vigil } from '../../../engine/game/vigil';
+import type { Gift } from '../../../engine/game/oaths';
+import { blueprint, limit, orderAt, price, reinforce, roster, type Order } from '../../../engine/game/orders';
+import { share } from '../challenge';
+import { save } from '../save';
+import { icon, button, sound, listen } from '../art';
+import { playSfx, toggleSound, setMatchActive } from '../audio';
+import { entry, guide } from './game/guide';
+import * as views from './game/views';
 
-export interface GameScreenOptions {
-  race: Race;
-  onExit: () => void;
-}
-
-type DebugLevel = 'info' | 'warn' | 'error';
-
-interface DebugLogEntry {
-  id: number;
-  tsMs: number;
-  level: DebugLevel;
-  message: string;
-  details?: string;
-}
-
+type Mode = 'plan' | 'combat' | 'report' | 'replay';
 export class GameScreen implements Screen {
-  private readonly container: HTMLDivElement;
-  private readonly store: Store<GameState, GameAction>;
-  private readonly loop: GameLoop;
-  private readonly renderer: CanvasRenderer;
-  private readonly input: CanvasInput;
-  private readonly resizeObserver: ResizeObserver;
-  private readonly tooltip: Tooltip;
-  private readonly tooltipUnsubs: Array<() => void> = [];
-  private upgradeAllTooltipUnsub: (() => void) | null = null;
-  private lastUpgradeAllTooltip = '';
-  private readonly canvas: HTMLCanvasElement;
-  private lastCanvasTooltipKey: string | null = null;
-  private pendingCanvasTooltipKey: string | null = null;
-  private canvasTooltipTimer: number | null = null;
-  private activeErrorToast: { element: HTMLDivElement; timeoutId: number | null } | null = null;
-  private lastSfxEventId = 0;
-  private matchAudioActive = false;
-
-  private readonly phasePill: HTMLSpanElement;
-  private readonly turnPill: HTMLSpanElement;
-  private readonly goldPill: HTMLSpanElement;
-  private readonly hpPill: HTMLSpanElement;
-  private readonly placementsPill: HTMLSpanElement;
-  private readonly unitsPill: HTMLSpanElement;
-  private readonly roundBanner: HTMLDivElement;
-  private readonly unitInfoEl: HTMLDivElement;
-  private readonly unitInfoTitleEl: HTMLDivElement;
-  private readonly unitInfoStatsEl: HTMLDivElement;
-  private readonly unitInfoHintEl: HTMLDivElement;
-  private readonly selectedUnitPanel: HTMLDivElement;
-  private readonly selectedUnitSummaryEl: HTMLDivElement;
-  private readonly selectedUnitSelectHintEl: HTMLDivElement;
-  private readonly selectedUnitStatsEl: HTMLDivElement;
-  private readonly selectedUnitXpEl: HTMLDivElement;
-  private readonly selectedUnitXpBar: HTMLDivElement;
-  private readonly selectedUnitXpFill: HTMLDivElement;
-  private readonly selectedUnitLevelsEl: HTMLDivElement;
-  private readonly selectedUnitReqEl: HTMLDivElement;
-  private readonly selectedUnitTechEl: HTMLDivElement;
-  private readonly upgradeUnitBtn: Button;
-  private readonly buildingUpgradePanel: HTMLDivElement;
-  private readonly buildingUpgradeSummaryEl: HTMLDivElement;
-  private readonly buildingUpgradeStatsEl: HTMLDivElement;
-  private readonly buildingUpgradeHintEl: HTMLDivElement;
-  private readonly upgradeBuildingBtn: Button;
-  private readonly messageEl: HTMLDivElement;
-  private readonly buySlotBtn: Button;
-  private readonly loanBtn: Button;
-  private readonly upgradeAllBtn: Button;
-  private readonly nextTurnBtn: Button;
-  private readonly unitButtons: Map<UnitType, Button> = new Map();
-  private readonly buildingButtons: Map<BuildingType, Button> = new Map();
-  private readonly buildingCountEls: Map<BuildingType, HTMLDivElement> = new Map();
-  private readonly buildingTooltipUnsubs: Map<BuildingType, () => void> = new Map();
-  private readonly buildingTooltipText: Map<BuildingType, string> = new Map();
-
-  private readonly roundResultOverlay: HTMLDivElement;
-  private readonly roundResultTitleEl: HTMLDivElement;
-  private readonly roundResultSubtitleEl: HTMLDivElement;
-  private readonly roundResultDamageWrap: HTMLDivElement;
-  private readonly roundResultDamagePlayerEl: HTMLDivElement;
-  private readonly roundResultDamageEnemyEl: HTMLDivElement;
-  private readonly roundResultTimerEl: HTMLDivElement;
-  private readonly roundResultUnitsEl: HTMLDivElement;
-  private readonly roundResultProceedBtn: Button;
-  private roundResultVisible = false;
-  private roundResultAutoCloseTimer: number | null = null;
-  private roundResultAutoCloseAtMs: number | null = null;
-  private lastRoundResultCountdown: number | null = null;
-  private activeRoundResultRound: number | null = null;
-  private dismissedRoundResultRound: number | null = null;
-
-  private readonly toastStack: HTMLDivElement;
-  private readonly debugStatsEl: HTMLDivElement;
-  private readonly debugLogsEl: HTMLDivElement;
+  private el = document.createElement('div');
+  private panel: HTMLDialogElement;
+  private canvas: HTMLCanvasElement;
+  private renderer: CanvasRenderer;
+  private resize: ResizeObserver;
+  private unbind: () => void;
+  private home: () => void;
+  private play: (run: Vigil, demo?: boolean) => void;
+  private run: Vigil;
+  private demo: boolean;
+  private mode: Mode = 'plan';
+  private order: Order | null = null;
+  private actor: Actor | null = null;
+  private hover: CellCoord | null = null;
+  private point: CellCoord | null = null;
+  private undo: GameState[] = [];
+  private saved = false;
+  private record?: Recording;
+  private cursor = 0;
+  private last = 0;
+  private painted = 0;
+  private frame = 0;
+  private accumulator = 0;
+  private speed = 1;
+  private paused = false;
+  private tracking = false;
+  private cameraTime = 0;
+  private readonly reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   private debugCollapsed = true;
-  private debugVerbose = false;
-  private debugEntries: DebugLogEntry[] = [];
-  private debugNextEntryId = 1;
-  private debugRenderQueued = false;
-  private readonly debugUnsubs: Array<() => void> = [];
-  private debugScanTimer: number | null = null;
-  private lastDispatchAtMs = 0;
-  private lastTimerProgressAtMs = 0;
-  private lastTimerRemainingMs = 0;
-  private lastBattleProgressAtMs = 0;
-  private lastBattleTimeMs = 0;
-  private lastVerboseBattleSecond: number | null = null;
-  private lastVerboseIntermissionSecond: number | null = null;
-  private lastInterventionAtMs = 0;
-  private lastObservedPhase: GameState['phase'] | null = null;
-  private lastObservedTurn: number | null = null;
-  private lastObservedPlayerHp: number | null = null;
-  private lastObservedEnemyHp: number | null = null;
-  private lastObservedMatchResult: GameState['matchResult'] | null = null;
-
-  private readonly onWindowError = (event: ErrorEvent): void => {
-    const message = event.message || 'Uncaught error';
-    const details = [
-      event.filename ? `file=${event.filename}` : null,
-      Number.isFinite(event.lineno) ? `line=${event.lineno}` : null,
-      Number.isFinite(event.colno) ? `col=${event.colno}` : null,
-      event.error instanceof Error ? `stack=${event.error.stack ?? ''}` : null,
-    ]
-      .filter(Boolean)
-      .join(' ');
-    this.logDebug('error', message, details || undefined);
-    this.showToast('error', message);
-  };
-
-  private readonly onUnhandledRejection = (event: PromiseRejectionEvent): void => {
-    const reason = event.reason instanceof Error ? event.reason : new Error(String(event.reason));
-    this.logDebug('error', 'Unhandled promise rejection', reason.stack ?? reason.message);
-    this.showToast('error', reason.message || 'Unhandled promise rejection');
-  };
-
-  constructor(options: GameScreenOptions) {
-    this.container = document.createElement('div');
-    this.container.className = 'screen screen--game';
-    this.tooltip = new Tooltip();
-
-    const game = document.createElement('div');
-    game.className = 'game';
-
-    const leftPanel = document.createElement('div');
-    leftPanel.className = 'card game__sidebar game__sidebar--left';
-
-    const rightPanel = document.createElement('div');
-    rightPanel.className = 'card game__sidebar game__sidebar--right';
-
-    const mapCard = document.createElement('div');
-    mapCard.className = 'card game__map-card';
-
-    this.roundBanner = document.createElement('div');
-    this.roundBanner.className = 'game__round-banner';
-    this.roundBanner.textContent = 'Round 1';
-    mapCard.appendChild(this.roundBanner);
-
-    const canvasWrap = document.createElement('div');
-    canvasWrap.className = 'game__canvas-wrap';
-
-    this.canvas = document.createElement('canvas');
-    this.canvas.className = 'game__canvas';
-    canvasWrap.appendChild(this.canvas);
-    mapCard.appendChild(canvasWrap);
-
-    const mapControls = document.createElement('div');
-    mapControls.className = 'game__map-controls';
-    mapControls.textContent = 'Drag to pan | Scroll to move | Hold Ctrl + Scroll to zoom';
-    mapCard.appendChild(mapControls);
-
-    const mapLegend = document.createElement('div');
-    mapLegend.className = 'game__map-legend';
-
-    const makeLegendSwatch = (className: string, tooltipText: string): HTMLButtonElement => {
-      const item = document.createElement('button');
-      item.type = 'button';
-      item.className = 'game__map-legend-item';
-      item.setAttribute('aria-label', tooltipText);
-      const swatch = document.createElement('span');
-      swatch.className = `game__map-legend-swatch ${className}`;
-      item.appendChild(swatch);
-      this.tooltipUnsubs.push(this.tooltip.bind(item, { text: tooltipText, placement: 'top' }));
-      return item;
-    };
-
-    mapLegend.appendChild(
-      makeLegendSwatch(
-        'game__map-legend-swatch--green',
-        `Green: player flank deploy (turn ${GAME_CONFIG.flankUnlockTurn}+)`
-      )
-    );
-    mapLegend.appendChild(
-      makeLegendSwatch(
-        'game__map-legend-swatch--red',
-        `Red: enemy flank deploy (turn ${GAME_CONFIG.flankUnlockTurn}+)`
-      )
-    );
-    mapLegend.appendChild(
-      makeLegendSwatch(
-        'game__map-legend-swatch--grey',
-        `Grey: locked before turn ${GAME_CONFIG.flankUnlockTurn}`
-      )
-    );
-    mapCard.appendChild(mapLegend);
-
-    const navRow = document.createElement('div');
-    navRow.className = 'game__sidebar-header';
-
-    const backBtn = new Button({ text: 'Back', variant: 'ghost', onClick: options.onExit });
-    this.tooltipUnsubs.push(this.tooltip.bind(backBtn.getElement(), { text: 'Return to the main menu.' }));
-
-    const titleWrap = document.createElement('div');
-    titleWrap.className = 'game__brand';
-    const title = document.createElement('h2');
-    title.textContent = 'Ashen-Hallow';
-    const subtitle = document.createElement('p');
-    subtitle.textContent = `${options.race === 'HUMAN' ? 'Human' : 'Orc'} warhost enters Ashen Hallow.`;
-    titleWrap.appendChild(title);
-    titleWrap.appendChild(subtitle);
-
-    navRow.appendChild(backBtn.getElement());
-    navRow.appendChild(titleWrap);
-
-    this.phasePill = document.createElement('span');
-    this.phasePill.className = 'pill pill--phase';
-    this.phasePill.textContent = 'Phase: Deployment';
-
-    this.turnPill = document.createElement('span');
-    this.turnPill.className = 'pill pill--turn';
-    this.turnPill.textContent = 'Turn: 1';
-
-    this.goldPill = document.createElement('span');
-    this.goldPill.className = 'pill pill--gold';
-    this.goldPill.textContent = 'Gold: 2';
-
-    this.hpPill = document.createElement('span');
-    this.hpPill.className = 'pill pill--hp';
-    this.hpPill.textContent = 'HP: You 50 | Enemy 50';
-
-    this.placementsPill = document.createElement('span');
-    this.placementsPill.className = 'pill pill--placements';
-    this.placementsPill.textContent = 'Unit placements: 0/1';
-
-    this.unitsPill = document.createElement('span');
-    this.unitsPill.className = 'pill pill--units';
-    this.unitsPill.textContent = 'Units: 0 vs 0';
-
-    const statsTitle = document.createElement('h3');
-    statsTitle.textContent = 'Match';
-
-    const statsStack = document.createElement('div');
-    statsStack.className = 'game__stats';
-    statsStack.appendChild(this.phasePill);
-    statsStack.appendChild(this.turnPill);
-    statsStack.appendChild(this.goldPill);
-    statsStack.appendChild(this.hpPill);
-    statsStack.appendChild(this.placementsPill);
-    statsStack.appendChild(this.unitsPill);
-
-    const divider1 = document.createElement('div');
-    divider1.className = 'divider';
-
-    const controlsTitle = document.createElement('h3');
-    controlsTitle.textContent = 'Actions';
-
-    const controlsCol = document.createElement('div');
-    controlsCol.className = 'game__controls';
-
-    const unitTitle = document.createElement('h3');
-    unitTitle.textContent = 'Units';
-    rightPanel.appendChild(unitTitle);
-
-    const unitRow = document.createElement('div');
-    unitRow.className = 'game__unit-grid';
-
-    for (const unitType of getRaceUnitTypes(options.race)) {
-      const blueprint = getUnitBlueprint(unitType);
-      const button = new Button({
-        text: `${blueprint.name}`,
-        variant: 'ghost',
-        onClick: () => this.store.dispatch({ type: 'SELECT_UNIT', unitType }),
-      });
-      this.tooltipUnsubs.push(
-        this.tooltip.bind(button.getElement(), {
-          text: buildUnitTooltipText(unitType),
-        })
-      );
-      unitRow.appendChild(button.getElement());
-      this.unitButtons.set(unitType, button);
-    }
-
-    rightPanel.appendChild(unitRow);
-
-    this.unitInfoEl = document.createElement('div');
-    this.unitInfoEl.className = 'unit-info';
-
-    this.unitInfoTitleEl = document.createElement('div');
-    this.unitInfoTitleEl.className = 'unit-info__title';
-    this.unitInfoEl.appendChild(this.unitInfoTitleEl);
-
-    this.unitInfoStatsEl = document.createElement('div');
-    this.unitInfoStatsEl.className = 'unit-info__stats';
-    this.unitInfoEl.appendChild(this.unitInfoStatsEl);
-
-    this.unitInfoHintEl = document.createElement('div');
-    this.unitInfoHintEl.className = 'unit-info__hint';
-    this.unitInfoEl.appendChild(this.unitInfoHintEl);
-
-    rightPanel.appendChild(this.unitInfoEl);
-
-    this.selectedUnitPanel = document.createElement('div');
-    this.selectedUnitPanel.className = 'unit-upgrade';
-
-    const selectedTitle = document.createElement('div');
-    selectedTitle.className = 'unit-upgrade__title';
-    selectedTitle.textContent = 'Unit Upgrades';
-    this.selectedUnitPanel.appendChild(selectedTitle);
-
-    this.selectedUnitSummaryEl = document.createElement('div');
-    this.selectedUnitSummaryEl.className = 'unit-upgrade__summary';
-    this.selectedUnitPanel.appendChild(this.selectedUnitSummaryEl);
-
-    this.selectedUnitSelectHintEl = document.createElement('div');
-    this.selectedUnitSelectHintEl.className = 'unit-upgrade__note';
-    this.selectedUnitPanel.appendChild(this.selectedUnitSelectHintEl);
-
-    this.selectedUnitStatsEl = document.createElement('div');
-    this.selectedUnitStatsEl.className = 'unit-upgrade__stats';
-    this.selectedUnitPanel.appendChild(this.selectedUnitStatsEl);
-
-    this.selectedUnitXpEl = document.createElement('div');
-    this.selectedUnitXpEl.className = 'unit-upgrade__xp';
-    this.selectedUnitPanel.appendChild(this.selectedUnitXpEl);
-
-    this.selectedUnitXpBar = document.createElement('div');
-    this.selectedUnitXpBar.className = 'unit-upgrade__bar';
-    this.selectedUnitXpBar.setAttribute('role', 'progressbar');
-    this.selectedUnitXpBar.setAttribute('aria-label', 'XP progress');
-    this.selectedUnitXpFill = document.createElement('div');
-    this.selectedUnitXpFill.className = 'unit-upgrade__bar-fill';
-    this.selectedUnitXpBar.appendChild(this.selectedUnitXpFill);
-    this.selectedUnitPanel.appendChild(this.selectedUnitXpBar);
-
-    const levelsBlock = document.createElement('div');
-    levelsBlock.className = 'unit-upgrade__block';
-    const levelsTitle = document.createElement('div');
-    levelsTitle.className = 'unit-upgrade__subtitle';
-    levelsTitle.textContent = 'Levels';
-    levelsBlock.appendChild(levelsTitle);
-
-    this.selectedUnitLevelsEl = document.createElement('div');
-    this.selectedUnitLevelsEl.className = 'unit-upgrade__levels';
-    levelsBlock.appendChild(this.selectedUnitLevelsEl);
-
-    this.selectedUnitReqEl = document.createElement('div');
-    this.selectedUnitReqEl.className = 'unit-upgrade__hint';
-    levelsBlock.appendChild(this.selectedUnitReqEl);
-
-    const levelsActions = document.createElement('div');
-    levelsActions.className = 'unit-upgrade__actions';
-    this.upgradeUnitBtn = new Button({
-      text: 'Upgrade',
-      variant: 'secondary',
-      onClick: () => this.handleUpgradeSelected(),
-    });
-    levelsActions.appendChild(this.upgradeUnitBtn.getElement());
-    levelsBlock.appendChild(levelsActions);
-
-    this.selectedUnitPanel.appendChild(levelsBlock);
-
-    const techBlock = document.createElement('div');
-    techBlock.className = 'unit-upgrade__block unit-upgrade__block--tech';
-    const techTitle = document.createElement('div');
-    techTitle.className = 'unit-upgrade__subtitle';
-    techTitle.textContent = 'Tech';
-    this.selectedUnitTechEl = document.createElement('div');
-    this.selectedUnitTechEl.className = 'unit-upgrade__tech';
-    this.selectedUnitTechEl.textContent = 'Tech upgrades coming soon.';
-    techBlock.appendChild(techTitle);
-    techBlock.appendChild(this.selectedUnitTechEl);
-    this.selectedUnitPanel.appendChild(techBlock);
-
-    rightPanel.appendChild(this.selectedUnitPanel);
-
-    const unitsBuildingsDivider = document.createElement('div');
-    unitsBuildingsDivider.className = 'divider';
-    rightPanel.appendChild(unitsBuildingsDivider);
-
-    const buildingTitle = document.createElement('h3');
-    buildingTitle.textContent = 'Buildings';
-    rightPanel.appendChild(buildingTitle);
-
-    const buildingRow = document.createElement('div');
-    buildingRow.className = 'game__building-grid';
-
-    for (const buildingType of getRaceBuildingTypes(options.race)) {
-      const blueprint = getBuildingBlueprint(buildingType);
-      const maxCount = blueprint.maxCount ?? 1;
-      const buildingItem = document.createElement('div');
-      buildingItem.className = 'game__building-item';
-      const countEl = document.createElement('div');
-      countEl.className = 'game__building-count';
-      countEl.textContent = `0/${maxCount}`;
-      buildingItem.appendChild(countEl);
-      const button = new Button({
-        text: `${blueprint.name}`,
-        variant: 'ghost',
-        onClick: () => this.store.dispatch({ type: 'SELECT_BUILDING', buildingType }),
-      });
-      this.bindBuildingTooltip(buildingType, button.getElement(), buildBuildingTooltipText(buildingType));
-      buildingItem.appendChild(button.getElement());
-      buildingRow.appendChild(buildingItem);
-      this.buildingButtons.set(buildingType, button);
-      this.buildingCountEls.set(buildingType, countEl);
-    }
-
-    rightPanel.appendChild(buildingRow);
-
-    this.buildingUpgradePanel = document.createElement('div');
-    this.buildingUpgradePanel.className = 'building-upgrade';
-
-    const buildingUpgradeTitle = document.createElement('div');
-    buildingUpgradeTitle.className = 'building-upgrade__title';
-    buildingUpgradeTitle.textContent = 'Building Upgrades';
-    this.buildingUpgradePanel.appendChild(buildingUpgradeTitle);
-
-    this.buildingUpgradeSummaryEl = document.createElement('div');
-    this.buildingUpgradeSummaryEl.className = 'building-upgrade__summary';
-    this.buildingUpgradePanel.appendChild(this.buildingUpgradeSummaryEl);
-
-    this.buildingUpgradeStatsEl = document.createElement('div');
-    this.buildingUpgradeStatsEl.className = 'building-upgrade__stats';
-    this.buildingUpgradePanel.appendChild(this.buildingUpgradeStatsEl);
-
-    this.buildingUpgradeHintEl = document.createElement('div');
-    this.buildingUpgradeHintEl.className = 'building-upgrade__hint';
-    this.buildingUpgradePanel.appendChild(this.buildingUpgradeHintEl);
-
-    const buildingUpgradeActions = document.createElement('div');
-    buildingUpgradeActions.className = 'building-upgrade__actions';
-    this.upgradeBuildingBtn = new Button({
-      text: 'Upgrade',
-      variant: 'secondary',
-      onClick: () => this.handleUpgradeBuilding(),
-    });
-    buildingUpgradeActions.appendChild(this.upgradeBuildingBtn.getElement());
-    this.buildingUpgradePanel.appendChild(buildingUpgradeActions);
-
-    rightPanel.appendChild(this.buildingUpgradePanel);
-
-    const divider2 = document.createElement('div');
-    divider2.className = 'divider';
-    rightPanel.appendChild(divider2);
-
-    const help = document.createElement('p');
-    help.className = 'panel__help';
-    const prepSeconds = Math.ceil(GAME_CONFIG.intermissionMs / 1000);
-    help.textContent =
-      `Unlock units with gold; unused gold carries over. Buy Slot grants +1 unit placement for this turn only. Units gain XP from finishing blows; select a unit to view its upgrades. Flank lanes (${GAME_CONFIG.flankColsPerSide} columns on each edge) unlock on turn ${GAME_CONFIG.flankUnlockTurn}: enemy can deploy on your flank lanes (red) and you can deploy on enemy flanks (green). Flank deployments activate after ${Math.ceil(GAME_CONFIG.flankDeployDelayMs / 1000)}s in battle. Placements are permanent for the match. Buildings (like the Gold Mine) occupy space, grant +1 gold per turn while standing, can be destroyed, and must be rebuilt. Buildings do not use placement slots. Goblin Caves (10x10) spawn goblins each second; upgrades add more and scale stats. Enemy builds its own roster with its own gold (loans included), and their placements persist too. Units move toward the Neutral zone to fight. Surviving units deal damage based on unit cost; buildings do not. First battle auto-starts after ${prepSeconds}s; after each battle you get ${prepSeconds}s to prep. Press Ready to start early or skip a battle when you have no units.`;
-    rightPanel.appendChild(help);
-
-    this.messageEl = document.createElement('div');
-    this.messageEl.className = 'message';
-
-    this.buySlotBtn = new Button({
-      text: 'Buy Slot (2g)',
-      variant: 'ghost',
-      onClick: () => this.store.dispatch({ type: 'BUY_PLACEMENT_SLOT' }),
-    });
-    this.tooltipUnsubs.push(
-      this.tooltip.bind(this.buySlotBtn.getElement(), {
-        text: 'Buy +1 unit placement slot for this turn (2g).',
-      })
-    );
-
-    this.loanBtn = new Button({
-      text: '+2 Gold',
-      variant: 'ghost',
-      onClick: () => this.store.dispatch({ type: 'TAKE_LOAN' }),
-    });
-    this.tooltipUnsubs.push(
-      this.tooltip.bind(this.loanBtn.getElement(), {
-        text: 'Gain +2 gold now, but start next turn with 3 less gold. (Once per turn.)',
-      })
-    );
-
-    this.upgradeAllBtn = new Button({
-      text: 'Upgrade All (0g)',
-      variant: 'ghost',
-      onClick: () => this.handleUpgradeAll(),
-    });
-    this.setUpgradeAllTooltip('Upgrade all units that have enough XP. Each unit can upgrade once per turn.');
-
-    this.nextTurnBtn = new Button({
-      text: 'Ready',
-      variant: 'primary',
-      onClick: () => this.store.dispatch({ type: 'READY' }),
-    });
-    this.tooltipUnsubs.push(
-      this.tooltip.bind(this.nextTurnBtn.getElement(), {
-        text: 'Start the battle now (or wait for the timer). If you have no units, this skips the battle and applies enemy damage.',
-      })
-    );
-
-    controlsCol.appendChild(this.nextTurnBtn.getElement());
-    controlsCol.appendChild(this.buySlotBtn.getElement());
-    controlsCol.appendChild(this.loanBtn.getElement());
-    controlsCol.appendChild(this.upgradeAllBtn.getElement());
-
-    leftPanel.appendChild(navRow);
-    leftPanel.appendChild(divider1);
-    leftPanel.appendChild(statsTitle);
-    leftPanel.appendChild(statsStack);
-
-    const divider3 = document.createElement('div');
-    divider3.className = 'divider';
-    leftPanel.appendChild(divider3);
-
-    leftPanel.appendChild(controlsTitle);
-    leftPanel.appendChild(controlsCol);
-    leftPanel.appendChild(this.messageEl);
-
-    game.appendChild(leftPanel);
-    game.appendChild(mapCard);
-    game.appendChild(rightPanel);
-    this.container.appendChild(game);
-
-    this.roundResultOverlay = document.createElement('div');
-    this.roundResultOverlay.className = 'round-result';
-    this.roundResultOverlay.setAttribute('aria-hidden', 'true');
-    const roundResultCard = document.createElement('div');
-    roundResultCard.className = 'round-result__card';
-    this.roundResultTitleEl = document.createElement('div');
-    this.roundResultTitleEl.className = 'round-result__title';
-    this.roundResultSubtitleEl = document.createElement('div');
-    this.roundResultSubtitleEl.className = 'round-result__subtitle';
-    this.roundResultDamageWrap = document.createElement('div');
-    this.roundResultDamageWrap.className = 'round-result__damage';
-    const enemyDamageBlock = document.createElement('div');
-    enemyDamageBlock.className = 'round-result__damage-block round-result__damage-block--enemy';
-    const enemyDamageLabel = document.createElement('div');
-    enemyDamageLabel.className = 'round-result__damage-label';
-    enemyDamageLabel.textContent = 'Damage to Enemy';
-    this.roundResultDamageEnemyEl = document.createElement('div');
-    this.roundResultDamageEnemyEl.className = 'round-result__damage-value';
-    enemyDamageBlock.appendChild(enemyDamageLabel);
-    enemyDamageBlock.appendChild(this.roundResultDamageEnemyEl);
-    const playerDamageBlock = document.createElement('div');
-    playerDamageBlock.className = 'round-result__damage-block round-result__damage-block--player';
-    const playerDamageLabel = document.createElement('div');
-    playerDamageLabel.className = 'round-result__damage-label';
-    playerDamageLabel.textContent = 'Damage to Player';
-    this.roundResultDamagePlayerEl = document.createElement('div');
-    this.roundResultDamagePlayerEl.className = 'round-result__damage-value';
-    playerDamageBlock.appendChild(playerDamageLabel);
-    playerDamageBlock.appendChild(this.roundResultDamagePlayerEl);
-    this.roundResultDamageWrap.appendChild(enemyDamageBlock);
-    this.roundResultDamageWrap.appendChild(playerDamageBlock);
-    this.roundResultTimerEl = document.createElement('div');
-    this.roundResultTimerEl.className = 'round-result__timer';
-    this.roundResultUnitsEl = document.createElement('div');
-    this.roundResultUnitsEl.className = 'round-result__units';
-    const roundResultActions = document.createElement('div');
-    roundResultActions.className = 'round-result__actions';
-    this.roundResultProceedBtn = new Button({
-      text: 'Proceed to next round',
-      variant: 'secondary',
-      onClick: () => this.dismissRoundResult('manual'),
-    });
-    roundResultActions.appendChild(this.roundResultProceedBtn.getElement());
-    roundResultCard.appendChild(this.roundResultTitleEl);
-    roundResultCard.appendChild(this.roundResultSubtitleEl);
-    roundResultCard.appendChild(this.roundResultDamageWrap);
-    roundResultCard.appendChild(this.roundResultTimerEl);
-    roundResultCard.appendChild(this.roundResultUnitsEl);
-    roundResultCard.appendChild(roundResultActions);
-    this.roundResultOverlay.appendChild(roundResultCard);
-    this.container.appendChild(this.roundResultOverlay);
-
-    this.store = new Store<GameState, GameAction>(createInitialGameState(options.race), gameReducer);
-    this.matchAudioActive = true;
-    setMatchActive(true);
-    const debugUi = this.createDebugUi();
-    this.toastStack = debugUi.toastStack;
-    this.debugStatsEl = debugUi.statsEl;
-    this.debugLogsEl = debugUi.logsEl;
-    this.container.appendChild(this.toastStack);
-    this.container.appendChild(debugUi.overlay);
-    this.installDebugHooks();
+  private toast = 0;
+  private locked = false;
+  private demoWait = 0;
+  private step = GAME_CONFIG.simulationStepMs;
+  private get state() {
+    return this.mode === 'plan' ? this.run.state : this.record!.frames[this.cursor];
+  }
+  private get viewport() {
+    return this.renderer.viewport;
+  }
+  private node(selector: string) {
+    return this.el.querySelector<HTMLElement>(selector)!;
+  }
+  constructor(run: Vigil, home: () => void, play: (run: Vigil, demo?: boolean) => void, demo = false) {
+    this.run = run;
+    this.home = home;
+    this.play = play;
+    this.demo = demo;
+    this.el.className = 'arena';
+    this.el.innerHTML = `<header class="hud"></header>
+      <main class="field"><canvas tabindex="0" aria-label="Battlefield. Use arrows and Enter to inspect or place."></canvas>
+        <div class="live"></div><div class="zoom">${button('track', 'target', 'Follow the fight')}${button('in', 'plus', 'Zoom in')}${button('fit', 'expand', 'Fit battlefield')}${button('out', 'minus', 'Zoom out')}</div>
+        <output class="notice" aria-live="polite"></output>
+        <div class="tip" hidden></div>
+        <div class="paused" hidden>Paused</div>
+        <pre hidden></pre>
+      </main><div class="status" aria-live="polite"></div>
+      <footer class="deck"></footer><dialog class="panel"></dialog>`;
+    this.panel = this.el.querySelector('dialog')!;
+    this.canvas = this.el.querySelector('canvas')!;
     this.renderer = new CanvasRenderer(this.canvas);
-    this.input = new CanvasInput({
+    this.resize = new ResizeObserver(() => {
+      const { width, height } = this.canvas.getBoundingClientRect();
+      this.renderer.resize(width, height);
+      this.paint(performance.now());
+    });
+    this.resize.observe(this.canvas);
+    this.unbind = bindCanvas({
       canvas: this.canvas,
-      store: this.store,
-      renderer: this.renderer,
-      requestRender: () => this.renderer.render(this.store.getState()),
-      onCellLongPress: ({ cell, clientX, clientY }) => this.showCellTooltipAtClientPoint(cell, clientX, clientY),
+      viewport: this.viewport,
+      state: () => this.state,
+      hover: (cell, point) => {
+        this.hover = cell;
+        this.point = point ?? null;
+        this.showPiece();
+      },
+      manual: () => this.track(false),
+      cancel: () => this.cancel(),
+      pick: (cell, inspect) => this.pick(cell, inspect),
+      beginMove: (cell) => {
+        const unit = pieceAt(this.state, cell);
+        if (this.mode !== 'plan' || unit?.team !== 'PLAYER' || !('xp' in unit)) return false;
+        this.select(unit);
+        return true;
+      },
     });
-    this.loop = new GameLoop({ store: this.store, stepMs: GAME_CONFIG.simulationStepMs });
-
-    this.resizeObserver = new ResizeObserver(entries => {
-      const entry = entries[0];
-      if (!entry) return;
-      const cr = entry.contentRect;
-      this.renderer.resizeToCssPixels(cr.width, cr.height);
-      this.renderer.render(this.store.getState());
+    bindRecruitDrag(this.node('.deck'), {
+      start: (index) => {
+        if (this.mode !== 'plan' || this.panel.open) return false;
+        this.clearSelection();
+        this.order = { piece: roster(this.state)[index] };
+        this.renderPlan();
+        return true;
+      },
+      aim: (e) => {
+        const { left, top } = this.canvas.getBoundingClientRect();
+        this.hover = this.viewport.canvasToCell(this.state.grid, e.clientX - left, e.clientY - top);
+        return this.hover;
+      },
+      drop: (cell) => {
+        if (this.mode !== 'plan' || !this.order) return;
+        if (cell) this.commit(orderAt(this.state, this.order, cell));
+        else this.cancel();
+      },
     });
-    this.resizeObserver.observe(canvasWrap);
-
-    this.store.subscribe(s => this.onState(s));
-    this.onState(this.store.getState());
-
-    this.input.attach();
-    this.loop.start();
-  }
-
-  public getElement(): HTMLDivElement {
-    return this.container;
-  }
-
-  public destroy(): void {
-    for (const unsub of this.debugUnsubs) unsub();
-    this.debugUnsubs.length = 0;
-    if (this.debugScanTimer) {
-      window.clearInterval(this.debugScanTimer);
-      this.debugScanTimer = null;
-    }
-    window.removeEventListener('error', this.onWindowError);
-    window.removeEventListener('unhandledrejection', this.onUnhandledRejection);
-    this.loop.stop();
-    this.input.detach();
-    this.resizeObserver.disconnect();
-    if (this.matchAudioActive) {
-      this.matchAudioActive = false;
-      setMatchActive(false);
-    }
-    if (this.canvasTooltipTimer) {
-      window.clearTimeout(this.canvasTooltipTimer);
-      this.canvasTooltipTimer = null;
-    }
-    if (this.roundResultAutoCloseTimer) {
-      window.clearTimeout(this.roundResultAutoCloseTimer);
-      this.roundResultAutoCloseTimer = null;
-    }
-    for (const unsub of this.tooltipUnsubs) unsub();
-    for (const unsub of this.buildingTooltipUnsubs.values()) unsub();
-    this.buildingTooltipUnsubs.clear();
-    this.buildingTooltipText.clear();
-    if (this.upgradeAllTooltipUnsub) {
-      this.upgradeAllTooltipUnsub();
-      this.upgradeAllTooltipUnsub = null;
-    }
-    this.tooltip.destroy();
-    if (this.activeErrorToast?.timeoutId) {
-      window.clearTimeout(this.activeErrorToast.timeoutId);
-    }
-    if (this.activeErrorToast?.element) {
-      this.activeErrorToast.element.remove();
-    }
-    this.activeErrorToast = null;
-  }
-
-  private createDebugUi(): {
-    toastStack: HTMLDivElement;
-    overlay: HTMLDivElement;
-    statsEl: HTMLDivElement;
-    logsEl: HTMLDivElement;
-  } {
-    const toastStack = document.createElement('div');
-    toastStack.className = 'toast-stack';
-
-    const overlay = document.createElement('div');
-    overlay.className = 'debug-overlay debug-overlay--collapsed';
-
-    const header = document.createElement('div');
-    header.className = 'debug-overlay__header';
-
-    const titleWrap = document.createElement('div');
-    titleWrap.className = 'debug-overlay__title-wrap';
-
-    const title = document.createElement('div');
-    title.className = 'debug-overlay__title';
-    title.textContent = 'Debug Monitor';
-
-    const statsEl = document.createElement('div');
-    statsEl.className = 'debug-overlay__stats';
-    statsEl.textContent = '...';
-
-    titleWrap.appendChild(title);
-    titleWrap.appendChild(statsEl);
-
-    const actions = document.createElement('div');
-    actions.className = 'debug-overlay__actions';
-
-    const verboseBtn = document.createElement('button');
-    verboseBtn.type = 'button';
-    verboseBtn.className = 'debug-overlay__btn';
-    verboseBtn.textContent = 'Verbose: Off';
-    verboseBtn.addEventListener('click', () => {
-      this.debugVerbose = !this.debugVerbose;
-      verboseBtn.textContent = this.debugVerbose ? 'Verbose: On' : 'Verbose: Off';
-      this.logDebug('info', `Verbose logging ${this.debugVerbose ? 'enabled' : 'disabled'}.`);
-    });
-
-    const clearBtn = document.createElement('button');
-    clearBtn.type = 'button';
-    clearBtn.className = 'debug-overlay__btn';
-    clearBtn.textContent = 'Clear';
-    clearBtn.addEventListener('click', () => {
-      this.debugEntries = [];
-      this.debugNextEntryId = 1;
-      this.queueDebugRender();
-    });
-
-    const collapseBtn = document.createElement('button');
-    collapseBtn.type = 'button';
-    collapseBtn.className = 'debug-overlay__btn';
-    collapseBtn.textContent = 'Expand';
-    collapseBtn.addEventListener('click', () => {
-      this.debugCollapsed = !this.debugCollapsed;
-      overlay.classList.toggle('debug-overlay--collapsed', this.debugCollapsed);
-      collapseBtn.textContent = this.debugCollapsed ? 'Expand' : 'Collapse';
-    });
-
-    actions.appendChild(verboseBtn);
-    actions.appendChild(clearBtn);
-    actions.appendChild(collapseBtn);
-
-    header.appendChild(titleWrap);
-    header.appendChild(actions);
-
-    const logsEl = document.createElement('div');
-    logsEl.className = 'debug-overlay__logs';
-
-    overlay.appendChild(header);
-    overlay.appendChild(logsEl);
-
-    return { toastStack, overlay, statsEl, logsEl };
-  }
-
-  private installDebugHooks(): void {
-    window.addEventListener('error', this.onWindowError);
-    window.addEventListener('unhandledrejection', this.onUnhandledRejection);
-
-    const now = performance.now();
-    const initial = this.store.getState();
-    this.lastDispatchAtMs = now;
-    this.lastTimerProgressAtMs = now;
-    this.lastBattleProgressAtMs = now;
-    this.lastTimerRemainingMs = initial.intermissionMsRemaining;
-    this.lastBattleTimeMs = initial.battleTimeMs;
-
-    this.debugUnsubs.push(
-      this.store.subscribeErrors(({ action, error }) => {
-        const name = action && typeof action === 'object' && action && 'type' in action ? String((action as { type: unknown }).type) : 'unknown';
-        const err = error instanceof Error ? error : new Error(String(error));
-        this.logDebug('error', `Reducer threw during ${name}`, err.stack ?? err.message);
-        this.showToast('error', err.message || 'Reducer error');
-      })
-    );
-
-    this.debugUnsubs.push(
-      this.store.subscribeActions(({ action, prevState }) => {
-        this.lastDispatchAtMs = performance.now();
-
-        const type =
-          action && typeof action === 'object' && action && 'type' in action ? String((action as { type: unknown }).type) : 'unknown';
-
-        if (type !== 'TICK' && type !== 'INTERMISSION_TICK') {
-          this.logDebug('info', `Action: ${type}`, `turn=${prevState.turn} phase=${prevState.phase}`);
-        }
-      })
-    );
-
-    this.logDebug('info', 'Debug overlay initialized.');
-
-    this.debugScanTimer = window.setInterval(() => this.scanForStalls(), 650);
-  }
-
-  private scanForStalls(): void {
-    const state = this.store.getState();
-    const now = performance.now();
-
-    if (state.phase === 'BATTLE') {
-      if (state.battleTimeMs !== this.lastBattleTimeMs) {
-        this.lastBattleTimeMs = state.battleTimeMs;
-        this.lastBattleProgressAtMs = now;
-      } else if (now - this.lastBattleProgressAtMs > 2500 && now - this.lastInterventionAtMs > 2500) {
-        this.lastInterventionAtMs = now;
-        this.logDebug('warn', 'Battle appears stalled; forcing round end.', `battleTimeMs=${state.battleTimeMs}`);
-        this.showToast('warn', 'Battle stalled; forcing round end.');
-        this.store.dispatch({ type: 'FORCE_END_BATTLE' });
+    listen(this.el, (cmd, el) => this.act(cmd, el));
+    this.node('.deck').addEventListener('pointerover', (e) => {
+      if (
+        window.innerWidth < 761 ||
+        e.pointerType === 'touch' ||
+        this.mode !== 'plan' ||
+        this.order ||
+        this.actor ||
+        !matchMedia('(hover:hover)').matches
+      )
+        return;
+      const card = (e.target as Element).closest<HTMLElement>('.recruit');
+      if (!card) {
+        this.hideTip();
+        return;
       }
-    } else if (state.phase === 'INTERMISSION' || state.phase === 'DEPLOYMENT') {
-      if (state.intermissionMsRemaining !== this.lastTimerRemainingMs) {
-        this.lastTimerRemainingMs = state.intermissionMsRemaining;
-        this.lastTimerProgressAtMs = now;
-      } else if (
-        state.intermissionMsRemaining > 0 &&
-        now - this.lastTimerProgressAtMs > 2500 &&
-        now - this.lastInterventionAtMs > 2500
-      ) {
-        this.lastInterventionAtMs = now;
-        this.logDebug('warn', 'Timer appears stalled; advancing countdown.', `remainingMs=${state.intermissionMsRemaining}`);
-        this.showToast('warn', 'Timer stalled; advancing countdown.');
-        this.store.dispatch({ type: 'INTERMISSION_TICK', deltaMs: 1500 });
-      } else if (
-        state.phase === 'INTERMISSION' &&
-        state.intermissionMsRemaining === 0 &&
-        !state.matchResult &&
-        now - this.lastInterventionAtMs > 2500
-      ) {
-        this.lastInterventionAtMs = now;
-        this.logDebug('warn', 'Intermission at 0s but battle not started; dispatching Ready.');
-        this.showToast('warn', 'Auto-starting next battle.');
-        this.store.dispatch({ type: 'READY' });
+      const p = roster(this.state)[Number(card.dataset.do!.split('-')[1])];
+      const bounds = card.getBoundingClientRect(),
+        box = this.canvas.getBoundingClientRect();
+      this.tip(views.tooltip(this.state, p), bounds.x + bounds.width / 2 - box.x, box.height - 12, true);
+    });
+    this.node('.deck').addEventListener('pointerleave', () => this.hideTip());
+    this.el.addEventListener('input', (e) => {
+      if (this.mode !== 'replay' || !(e.target instanceof HTMLInputElement)) return;
+      this.cursor = e.target.valueAsNumber;
+      this.accumulator = 0;
+      this.paused = true;
+      this.renderer.effects.clear();
+      this.renderClock();
+      this.updatePause();
+    });
+    this.panel.addEventListener('cancel', (e) => {
+      if (this.locked) e.preventDefault();
+    });
+    window.addEventListener('keydown', this.key);
+    document.addEventListener('visibilitychange', this.visibility);
+    setMatchActive(true);
+    if (demo) this.demonstrate();
+    else this.plan();
+    this.frame = requestAnimationFrame(this.loop);
+  }
+  private visibility = () => {
+    this.last = 0;
+    setMatchActive(!document.hidden);
+  };
+  private track(enable: boolean) {
+    this.tracking = enable;
+    this.cameraTime = 0;
+    this.node('[data-do=track]').setAttribute('aria-pressed', String(enable));
+  }
+  private fit() {
+    this.track(false);
+    this.viewport.setZoom(this.state.grid, 0.5);
+    this.viewport.setPan(this.state.grid, 0, 0);
+  }
+  private paint(now: number) {
+    if (this.tracking && !this.paused && this.mode !== 'report') {
+      const dt = this.cameraTime ? Math.min(50, now - this.cameraTime) : 0;
+      this.viewport.follow(this.state, dt);
+      this.cameraTime = now;
+    }
+    const s = this.state;
+    const focus = this.actor ?? (!this.order ? pieceAt(s, this.hover) : null);
+    this.renderer.render(s, {
+      fraction: Math.min(this.accumulator / this.step, 1),
+      now,
+      order: this.order,
+      focus,
+      hover: this.hover,
+    });
+    if (!this.debugCollapsed)
+      this.node('pre').textContent =
+        `${this.mode} · seed ${this.run.rules.seed}\n${s.units.length} units · ${s.buildings.length} structures\n${s.battleTimeMs} ms · tick ${this.cursor} · ${Math.round(this.viewport.getZoom() * 200)}%`;
+  }
+  private loop = (now: number) => {
+    const dt = this.last ? Math.min(150, now - this.last) : 0;
+    this.last = now;
+    this.frame = requestAnimationFrame(this.loop);
+    if (this.panel.open || document.hidden) return;
+    if (this.mode === 'report' && this.demo) {
+      if ((this.demoWait -= dt) <= 0) this.demonstrate();
+    } else if ((this.mode === 'combat' || this.mode === 'replay') && !this.paused) {
+      this.accumulator += dt * this.speed;
+      while (this.accumulator >= this.step) {
+        this.accumulator -= this.step;
+        if (!this.advance()) break;
       }
     }
-
-    if (now - this.lastDispatchAtMs > 4500 && now - this.lastInterventionAtMs > 4500) {
-      this.lastInterventionAtMs = now;
-      this.logDebug('error', 'No actions dispatched for 4.5s; loop may be stalled.');
-      this.showToast('error', 'Game loop stalled (no updates). Check debug log.');
+    if ((this.mode === 'plan' || this.paused) && now - this.painted < 32) return;
+    this.painted = now;
+    this.paint(now);
+  };
+  private advance() {
+    const record = this.record!;
+    if (!record.end) record.advance();
+    if (this.cursor + 1 >= record.frames.length) {
+      if ((this.accumulator += this.step) < this.step * 4) return false;
+      this.finish();
+      return false;
     }
-  }
-
-  private logDebug(level: DebugLevel, message: string, details?: string): void {
-    const entry: DebugLogEntry = {
-      id: this.debugNextEntryId++,
-      tsMs: performance.now(),
-      level,
-      message,
-      details,
-    };
-    this.debugEntries.push(entry);
-    const maxEntries = 240;
-    if (this.debugEntries.length > maxEntries) {
-      this.debugEntries = this.debugEntries.slice(this.debugEntries.length - maxEntries);
-    }
-    this.queueDebugRender();
-  }
-
-  private showToast(level: DebugLevel, message: string): void {
-    if (level === 'error' && this.activeErrorToast) {
-      this.activeErrorToast.element.textContent = message;
-      if (this.activeErrorToast.timeoutId) {
-        window.clearTimeout(this.activeErrorToast.timeoutId);
+    const prev = this.state;
+    this.cursor++;
+    const next = this.state;
+    this.renderer.effects.record(prev, next);
+    if (this.speed < 4) {
+      this.audio(prev, next);
+      const sound = next.strikes?.find((hit) => hit.credit);
+      if (sound && this.cursor % 2 === 0) {
+        const p = sound.credit?.piece;
+        playSfx(
+          p === 'MAGE' || p === 'BLOOD_MAGE'
+            ? 'KNIGHT_HIT_MAGE'
+            : p === 'ARCHER' || p === 'SNIPER'
+              ? 'KNIGHT_HIT_ARCHER'
+              : 'KNIGHT_HIT_KNIGHT',
+          1,
+          0.55
+        );
       }
-      this.activeErrorToast.timeoutId = window.setTimeout(() => {
-        this.activeErrorToast?.element.remove();
-        this.activeErrorToast = null;
-      }, 4500);
+    }
+    this.renderClock();
+    if (this.point) this.showPiece();
+    return true;
+  }
+  private finish() {
+    const record = this.record!;
+    const end = record.finish();
+    const replay = this.mode === 'replay';
+    this.cursor = record.frames.length - 1;
+    this.accumulator = 0;
+    this.paused = false;
+    this.hideTip();
+    this.node('.paused').hidden = true;
+    if (!replay) {
+      this.run = resolve(this.run, end);
+      if (this.run.state.matchResult?.winner === 'PLAYER' && !this.demo) playSfx('VICTORY', 1);
+      if (!this.demo) this.saved = save(this.run);
+    }
+    this.mode = 'report';
+    this.renderer.effects.clear();
+    this.paint(performance.now());
+    if (this.demo) {
+      this.demoWait = 1700;
+      this.node('.timer').textContent =
+        end.result?.winner === 'DRAW' ? 'Draw' : end.result?.winner === 'PLAYER' ? 'Blue wins' : 'Red wins';
       return;
     }
-
-    const toast = document.createElement('div');
-    toast.className = `toast toast--${level}`;
-    toast.textContent = message;
-    const removeToast = (): void => {
-      toast.remove();
-      if (this.activeErrorToast?.element === toast) {
-        this.activeErrorToast = null;
-      }
-    };
-    toast.addEventListener('click', removeToast);
-    this.toastStack.appendChild(toast);
-
-    const timeoutId = window.setTimeout(() => {
-      removeToast();
-    }, 4500);
-    if (level === 'error') {
-      this.activeErrorToast = { element: toast, timeoutId };
+    this.modal(views.report(this.run, record.log), true);
+  }
+  private demonstrate() {
+    if (this.run.state.matchResult) this.run = muster(this.run.rules);
+    if (this.run.choices.length) this.run = swear(this.run, this.run.choices[0]);
+    let s = gameReducer(this.run.state, { type: 'UPGRADE_ALL_UNITS' });
+    for (let i = 0; i < s.placementSlots; i++) s = reinforce(s);
+    this.run = { ...this.run, state: s };
+    this.fight(false);
+  }
+  private fight(replay: boolean) {
+    this.panel.close();
+    this.clearSelection();
+    this.undo = [];
+    this.accumulator = 0;
+    this.paused = false;
+    this.mode = replay ? 'replay' : 'combat';
+    this.track(!this.reduced.matches);
+    if (!replay) this.record = new Recording(this.run);
+    this.cursor = 0;
+    this.last = 0;
+    this.renderer.effects.clear();
+    this.el.classList.add('fighting');
+    this.node('.hud').innerHTML = views.header(
+      this.run,
+      this.state,
+      this.demo ? 'Spectating' : replay ? 'Replay' : 'Battle'
+    );
+    this.node('.deck').innerHTML = views.controls(
+      this.speed,
+      this.paused,
+      replay ? this.record!.frames.length - 1 : 0,
+      this.demo
+    );
+    this.node('.status').innerHTML = '';
+    this.renderClock();
+    this.canvas.focus({ preventScroll: true });
+  }
+  private renderClock() {
+    const s = this.state;
+    if (window.innerWidth <= 600) this.node('.live').innerHTML = views.forces(s);
+    this.node('.timer').textContent = (s.battleTimeMs / 1000).toFixed(1) + 's';
+    const slider = this.el.querySelector('input');
+    if (slider) slider.valueAsNumber = this.cursor;
+    else {
+      const n = s.units.filter((u) => u.team === 'PLAYER').length;
+      this.node('.census').innerHTML =
+        `<span class="PLAYER">${n}</span> ${icon('swords')} <span class="ENEMY">${s.units.length - n}</span>`;
     }
   }
-
-  private queueDebugRender(): void {
-    if (this.debugRenderQueued) return;
-    this.debugRenderQueued = true;
-    window.requestAnimationFrame(() => {
-      this.debugRenderQueued = false;
-      this.renderDebug();
-    });
+  private updatePause() {
+    this.node('[data-do=pause]').outerHTML = button(
+      'pause',
+      this.paused ? 'play' : 'pause',
+      this.paused ? 'Resume battle' : 'Pause battle'
+    );
+    this.node('.paused').hidden = !this.paused;
   }
-
-  private renderDebug(): void {
-    if (this.debugCollapsed) {
-      this.debugLogsEl.textContent = '';
+  private plan() {
+    this.mode = 'plan';
+    this.record = undefined;
+    this.accumulator = 0;
+    this.cursor = 0;
+    this.clearSelection();
+    this.renderer.effects.clear();
+    this.el.classList.remove('fighting');
+    this.fit();
+    this.node('.hud').innerHTML = views.header(
+      this.run,
+      this.state,
+      this.run.rules.daily ? 'Daily vigil' : 'Deploy'
+    );
+    this.renderPlan();
+    this.saved = save(this.run);
+    if (this.run.choices.length) this.modal(views.oaths(this.run), true);
+    else if (!this.saved) this.say('Storage unavailable. This campaign will not be saved.');
+  }
+  private renderPlan() {
+    this.node('.status').innerHTML = views.hint(this.run, this.order, this.actor);
+    this.node('.deck').innerHTML = views.deck(this.run, this.order, !!this.undo.length);
+  }
+  private clearSelection() {
+    this.order = null;
+    this.actor = null;
+    this.hover = null;
+    this.point = null;
+    this.hideTip();
+    this.node('.notice').textContent = '';
+  }
+  private cancel() {
+    this.clearSelection();
+    if (this.mode === 'plan') this.renderPlan();
+  }
+  private audio(prev: GameState, next: GameState) {
+    if (prev.sfxEventId !== next.sfxEventId)
+      for (const e of next.sfxEvents) if (e.kind !== 'VICTORY') playSfx(e.kind, e.count);
+  }
+  private commit(s: GameState, undo = false) {
+    if (s.message?.kind === 'error') {
+      this.say(s.message.text);
       return;
     }
-
-    const shouldStick =
-      this.debugLogsEl.scrollTop + this.debugLogsEl.clientHeight >= this.debugLogsEl.scrollHeight - 16;
-
-    this.debugLogsEl.innerHTML = '';
-    for (const entry of this.debugEntries) {
-      const row = document.createElement('div');
-      row.className = `debug-overlay__entry debug-overlay__entry--${entry.level}`;
-      const t = Math.floor(entry.tsMs);
-      const details = entry.details ? ` ${entry.details}` : '';
-      row.textContent = `#${entry.id} [${t}ms] ${entry.level.toUpperCase()}: ${entry.message}${details}`;
-      this.debugLogsEl.appendChild(row);
+    if (!undo) {
+      this.undo.push(this.state);
+      this.audio(this.state, s);
     }
-
-    if (shouldStick) {
-      this.debugLogsEl.scrollTop = this.debugLogsEl.scrollHeight;
+    const feedback = undo ? 'Order undone' : s.message?.text;
+    this.run = { ...this.run, state: { ...s, message: null, sfxEvents: [] } };
+    this.saved = save(this.run);
+    this.cancel();
+    if (feedback) this.say(feedback);
+  }
+  private say(text: string) {
+    const n = this.node('.notice');
+    n.textContent = text;
+    window.clearTimeout(this.toast);
+    this.toast = window.setTimeout(() => {
+      n.textContent = '';
+    }, 2900);
+  }
+  private select(a: Actor) {
+    this.clearSelection();
+    this.actor = a;
+    if (a.team === 'PLAYER' && 'xp' in a) this.order = { piece: a.type, move: a.id };
+    this.renderPlan();
+  }
+  private pick(cell: CellCoord, inspect = false) {
+    const a = pieceAt(this.state, cell);
+    if (inspect || this.mode !== 'plan') {
+      if (a) this.modal(views.tooltip(this.state, a.type, a) + closeButton);
+      return;
     }
-  }
-
-  private handleUpgradeSelected(): void {
-    const state = this.store.getState();
-    if (!state.selectedUnitId) return;
-    this.store.dispatch({ type: 'UPGRADE_UNIT', unitId: state.selectedUnitId });
-  }
-
-  private handleUpgradeAll(): void {
-    this.store.dispatch({ type: 'UPGRADE_ALL_UNITS' });
-  }
-
-  private handleUpgradeBuilding(): void {
-    const state = this.store.getState();
-    this.store.dispatch({ type: 'UPGRADE_BUILDING', buildingType: state.selectedBuildingType });
-  }
-
-  private getUpgradeAllSummary(state: GameState): { cost: number; readyCount: number } {
-    return getUpgradeAllSummary(state);
-  }
-
-  private setUpgradeAllTooltip(text: string): void {
-    if (text === this.lastUpgradeAllTooltip) return;
-    this.lastUpgradeAllTooltip = text;
-    if (this.upgradeAllTooltipUnsub) {
-      this.upgradeAllTooltipUnsub();
+    if (this.order && !inspect) {
+      if (this.order.move && a && 'xp' in a && a.id === this.order.move) {
+        this.cancel();
+        return;
+      }
+      if (this.order.move && a && 'xp' in a && a.team === 'PLAYER' && this.order.move !== a.id) {
+        this.select(a);
+        return;
+      }
+      this.commit(orderAt(this.state, this.order, cell));
+      return;
     }
-    this.upgradeAllTooltipUnsub = this.tooltip.bind(this.upgradeAllBtn.getElement(), { text });
+    if (a) this.select(a);
+    else this.cancel();
   }
-
-
-  private bindBuildingTooltip(buildingType: BuildingType, target: HTMLElement, text: string): void {
-    const existing = this.buildingTooltipUnsubs.get(buildingType);
-    if (existing) existing();
-    const unsub = this.tooltip.bind(target, { text });
-    this.buildingTooltipUnsubs.set(buildingType, unsub);
-    this.buildingTooltipText.set(buildingType, text);
+  private hideTip() {
+    this.node('.tip').hidden = true;
   }
-
-  private updateBuildingTooltips(state: GameState): void {
-    for (const [buildingType, button] of this.buildingButtons.entries()) {
-      const nextText = buildBuildingTooltipText(buildingType, state);
-      const prevText = this.buildingTooltipText.get(buildingType);
-      if (prevText === nextText) continue;
-      this.bindBuildingTooltip(buildingType, button.getElement(), nextText);
-    }
+  private tip(html: string, x: number, y: number, above = false) {
+    const tip = this.node('.tip');
+    tip.innerHTML = html;
+    tip.hidden = false;
+    const w = this.canvas.clientWidth,
+      h = this.canvas.clientHeight;
+    tip.style.left = Math.max(4, Math.min(w - tip.offsetWidth - 4, x + (above ? -tip.offsetWidth / 2 : 16))) + 'px';
+    tip.style.top = Math.max(4, Math.min(h - tip.offsetHeight - 4, above ? y - tip.offsetHeight : y + 14)) + 'px';
   }
-
-  private dismissRoundResult(reason: 'manual' | 'auto' | 'state'): void {
-    if (!this.roundResultVisible) return;
-    const activeRound = this.activeRoundResultRound;
-    if (this.roundResultAutoCloseTimer) {
-      window.clearTimeout(this.roundResultAutoCloseTimer);
-      this.roundResultAutoCloseTimer = null;
-    }
-    this.roundResultAutoCloseAtMs = null;
-    this.lastRoundResultCountdown = null;
-    this.roundResultVisible = false;
-    this.roundResultOverlay.classList.remove('round-result--visible', 'round-result--player', 'round-result--enemy', 'round-result--draw');
-    this.roundResultOverlay.setAttribute('aria-hidden', 'true');
-    if (reason !== 'state') {
-      this.dismissedRoundResultRound = activeRound;
-    }
-    this.activeRoundResultRound = null;
+  private showPiece() {
+    const a = pieceAt(this.state, this.hover);
+    if (a && this.point && !this.order) this.tip(views.tooltip(this.state, a.type, a), this.point.x, this.point.y);
+    else this.hideTip();
   }
-
-  private showRoundResult(summary: NonNullable<GameState['lastRoundSummary']>, autoAdvanceMs: number): void {
-    this.activeRoundResultRound = summary.round;
-    this.roundResultVisible = true;
-    this.roundResultOverlay.classList.add('round-result--visible');
-    this.roundResultOverlay.classList.toggle('round-result--player', summary.winner === 'PLAYER');
-    this.roundResultOverlay.classList.toggle('round-result--enemy', summary.winner === 'ENEMY');
-    this.roundResultOverlay.classList.toggle('round-result--draw', summary.winner === 'DRAW');
-    this.roundResultOverlay.setAttribute('aria-hidden', 'false');
-
-    this.roundResultTitleEl.textContent = `Round ${summary.round} Results`;
-    this.roundResultSubtitleEl.textContent =
-      summary.winner === 'DRAW' ? 'Draw' : `${summary.winner === 'PLAYER' ? 'Player' : 'Enemy'} Wins`;
-    this.roundResultDamageEnemyEl.textContent = formatHp(summary.playerDamage);
-    this.roundResultDamagePlayerEl.textContent = formatHp(summary.enemyDamage);
-
-    this.roundResultUnitsEl.innerHTML = '';
-    this.roundResultUnitsEl.appendChild(
-      this.buildRoundTeamColumn('Player Survivors', summary.playerUnits, summary.playerDamage, 'player')
-    );
-    this.roundResultUnitsEl.appendChild(
-      this.buildRoundTeamColumn('Enemy Survivors', summary.enemyUnits, summary.enemyDamage, 'enemy')
-    );
-
-    if (this.roundResultAutoCloseTimer) {
-      window.clearTimeout(this.roundResultAutoCloseTimer);
-    }
-    const clampedAutoAdvanceMs = Math.max(0, autoAdvanceMs);
-    const initialCountdown = Math.max(0, Math.ceil(clampedAutoAdvanceMs / 1000));
-    this.roundResultTimerEl.textContent = `Auto-advance in ${initialCountdown}s`;
-    this.roundResultProceedBtn.setText(
-      initialCountdown > 0 ? `Proceed to next round (${initialCountdown}s)` : 'Proceed to next round'
-    );
-    this.roundResultAutoCloseAtMs = clampedAutoAdvanceMs > 0 ? Date.now() + clampedAutoAdvanceMs : null;
-    this.roundResultAutoCloseTimer =
-      clampedAutoAdvanceMs > 0 ? window.setTimeout(() => this.dismissRoundResult('auto'), clampedAutoAdvanceMs) : null;
-    this.lastRoundResultCountdown = null;
-    this.updateRoundResultCountdown();
-  }
-
-  private buildRoundTeamColumn(
-    title: string,
-    units: RoundUnitSummary[],
-    totalDamage: number,
-    teamClass: 'player' | 'enemy'
-  ): HTMLDivElement {
-    const column = document.createElement('div');
-    column.className = `round-result__team round-result__team--${teamClass}`;
-
-    const header = document.createElement('div');
-    header.className = 'round-result__team-header';
-    const heading = document.createElement('div');
-    heading.className = 'round-result__team-title';
-    heading.textContent = title;
-    const total = document.createElement('div');
-    total.className = 'round-result__team-total';
-    total.textContent = `Damage: ${formatHp(totalDamage)}`;
-    header.appendChild(heading);
-    header.appendChild(total);
-    column.appendChild(header);
-
-    column.appendChild(this.buildRoundTierList(units, totalDamage, teamClass));
-    return column;
-  }
-
-  private getDamagePercent(totalDamage: number, unitDamage: number): number {
-    if (!Number.isFinite(totalDamage) || totalDamage <= 0) return 0;
-    if (!Number.isFinite(unitDamage) || unitDamage <= 0) return 0;
-    return Math.round((unitDamage / totalDamage) * 100);
-  }
-
-  private buildRoundTierList(
-    units: RoundUnitSummary[],
-    totalDamage: number,
-    teamClass: 'player' | 'enemy'
-  ): HTMLDivElement {
-    const tierWrap = document.createElement('div');
-    tierWrap.className = `round-result__tiers round-result__tiers--${teamClass}`;
-    const tiers = ['S', 'A', 'B', 'C', 'D', 'E', 'F'] as const;
-    const tierMap: Record<(typeof tiers)[number], RoundUnitSummary[]> = {
-      S: [],
-      A: [],
-      B: [],
-      C: [],
-      D: [],
-      E: [],
-      F: [],
-    };
-
-    if (units.length > 0) {
-      const sorted = [...units].sort((a, b) => b.totalDamage - a.totalDamage);
-      if (sorted.length === 1) {
-        tierMap.S.push(sorted[0]);
-      } else {
-        const maxIndex = sorted.length - 1;
-        sorted.forEach((unit, index) => {
-          const tierIndex = Math.floor((index / maxIndex) * (tiers.length - 1));
-          tierMap[tiers[tierIndex]].push(unit);
+  private modal(html: string, locked = false) {
+    this.hideTip();
+    this.locked = locked;
+    this.panel.innerHTML = html;
+    if (!this.panel.open) {
+      if (!this.el.isConnected)
+        queueMicrotask(() => {
+          if (this.el.isConnected) this.panel.showModal();
         });
-      }
+      else this.panel.showModal();
     }
-
-    for (const tier of tiers) {
-      const row = document.createElement('div');
-      row.className = `round-result__tier round-result__tier--${tier.toLowerCase()}`;
-      const label = document.createElement('div');
-      label.className = 'round-result__tier-label';
-      label.textContent = tier;
-      const entries = tierMap[tier];
-      const unitsEl = document.createElement('div');
-      unitsEl.className = 'round-result__tier-units';
-      if (entries.length === 0) {
-        unitsEl.textContent = '-';
-      } else {
-        unitsEl.textContent = entries
-          .map(entry => {
-            const blueprint = getUnitBlueprint(entry.type);
-            const tierLabel = entry.tier > 1 ? ` ${toRoman(entry.tier) || entry.tier}` : '';
-            const countLabel = entry.count > 1 ? ` x${entry.count}` : '';
-            const percent = this.getDamagePercent(totalDamage, entry.totalDamage);
-            const perUnit = formatHp(entry.damagePerUnit);
-            const totalUnitDamage = formatHp(entry.totalDamage);
-            return `${blueprint.name}${tierLabel}${countLabel} - ${perUnit} dmg ea | ${totalUnitDamage} total | ${percent}%`;
-          })
-          .join(' | ');
-      }
-      row.appendChild(label);
-      row.appendChild(unitsEl);
-      tierWrap.appendChild(row);
-    }
-
-    return tierWrap;
+    this.panel.scrollTop = 0;
   }
-
-  private updateRoundResultCountdown(): void {
-    if (!this.roundResultVisible || this.roundResultAutoCloseAtMs === null) return;
-    const remainingMs = this.roundResultAutoCloseAtMs - Date.now();
-    const remainingSec = Math.max(0, Math.ceil(remainingMs / 1000));
-    if (remainingSec === this.lastRoundResultCountdown) return;
-    this.lastRoundResultCountdown = remainingSec;
-    this.roundResultTimerEl.textContent = `Auto-advance in ${remainingSec}s`;
-    this.roundResultProceedBtn.setText(
-      remainingSec > 0 ? `Proceed to next round (${remainingSec}s)` : 'Proceed to next round'
-    );
-  }
-
-  private updateRoundResultOverlay(state: GameState): void {
-    if (!state.result || !state.lastRoundSummary || state.phase !== 'INTERMISSION' || state.matchResult) {
-      this.dismissRoundResult('state');
+  private act(cmd: string, el: HTMLElement) {
+    const [action, value] = cmd.split('-');
+    const s = this.state;
+    if (action === 'home') return this.home();
+    if (action === 'challenge') {
+      void share(this.run.rules, el);
       return;
     }
-
-    if (this.dismissedRoundResultRound === state.lastRoundSummary.round) {
+    if (action === 'again') return this.play(muster(this.run.rules));
+    if (action === 'menu') return this.modal(views.menu(this.saved, this.demo));
+    if (action === 'guide') return this.modal(guide(value));
+    if (action === 'history') return this.modal(views.historyView(this.run));
+    if (action === 'close') {
+      this.panel.close();
       return;
     }
-
-    if (this.activeRoundResultRound !== state.lastRoundSummary.round || !this.roundResultVisible) {
-      const autoAdvanceMs = Math.min(state.intermissionMsRemaining, GAME_CONFIG.roundResultAutoAdvanceMs);
-      this.showRoundResult(state.lastRoundSummary, autoAdvanceMs);
+    if (action === 'sound') {
+      toggleSound();
+      el.outerHTML = sound();
       return;
     }
-
-    this.updateRoundResultCountdown();
-  }
-
-  private handleSfx(state: GameState): void {
-    if (state.sfxEventId === this.lastSfxEventId) return;
-    this.lastSfxEventId = state.sfxEventId;
-    for (const event of state.sfxEvents) {
-      playSfx(event.kind, event.count);
+    if (action === 'track') {
+      this.track(!this.tracking);
+      return;
     }
-  }
-
-  private onState(state: GameState): void {
-    this.updateDebugStats(state);
-    this.updateSelectedUnitPanel(state);
-    this.updateBuildingUpgradePanel(state);
-    if (state.matchResult && this.matchAudioActive) {
-      this.matchAudioActive = false;
-      setMatchActive(false);
+    if (action === 'in' || action === 'out' || action === 'fit') {
+      this.track(false);
+      this.viewport.setZoom(
+        s.grid,
+        action === 'fit' ? 0.5 : this.viewport.getZoom() * (action === 'in' ? 1.35 : 1 / 1.35)
+      );
+      if (action === 'fit') this.viewport.setPan(s.grid, 0, 0);
+      this.hover = null;
+      this.hideTip();
+      return;
     }
-
-    if (this.lastObservedTurn === null) {
-      this.lastObservedTurn = state.turn;
-      this.lastObservedPhase = state.phase;
-      this.lastObservedPlayerHp = state.playerHp;
-      this.lastObservedEnemyHp = state.enemyHp;
-      this.lastObservedMatchResult = state.matchResult;
-      this.logDebug('info', `State initialized: turn=${state.turn} phase=${state.phase}`);
-    } else {
-      if (this.lastObservedTurn !== state.turn) {
-        this.logDebug('info', `Turn advanced: ${this.lastObservedTurn} -> ${state.turn}`);
-        this.lastObservedTurn = state.turn;
+    if (this.mode === 'report') {
+      if (action === 'replay') this.fight(true);
+      if (action === 'next') {
+        this.panel.close();
+        this.plan();
       }
-      if (this.lastObservedPhase !== state.phase) {
-        this.logDebug('info', `Phase: ${this.lastObservedPhase} -> ${state.phase}`);
-        this.lastObservedPhase = state.phase;
-        this.lastVerboseBattleSecond = null;
-        this.lastVerboseIntermissionSecond = null;
-        const now = performance.now();
-        if (state.phase === 'BATTLE') {
-          this.lastBattleProgressAtMs = now;
-          this.lastBattleTimeMs = state.battleTimeMs;
-        } else {
-          this.lastTimerProgressAtMs = now;
-          this.lastTimerRemainingMs = state.intermissionMsRemaining;
+      return;
+    }
+    if (this.mode !== 'plan') {
+      if (action === 'pause') {
+        this.paused = !this.paused;
+        this.updatePause();
+      }
+      if (action === 'speed') {
+        this.speed = Number(value);
+        for (const b of this.el.querySelectorAll('.watch .tabs button'))
+          b.setAttribute('aria-pressed', String(el === b));
+      }
+      if (action === 'skip') this.finish();
+      return;
+    }
+    if (action === 'oath') {
+      this.run = swear(this.run, value as Gift);
+      this.panel.close();
+      this.plan();
+      return;
+    }
+    if (this.run.choices.length) return;
+    switch (action) {
+      case 'fight':
+        this.fight(false);
+        break;
+      case 'card': {
+        const p = roster(s)[Number(value)];
+        if (!p) return;
+        if (this.order?.piece === p && !this.order.move) {
+          this.cancel();
+          return;
         }
-      }
-      if (this.lastObservedPlayerHp !== state.playerHp || this.lastObservedEnemyHp !== state.enemyHp) {
-        const playerHpText = formatHp(state.playerHp);
-        const enemyHpText = formatHp(state.enemyHp);
-        this.logDebug('info', `HP: You ${playerHpText} | Enemy ${enemyHpText}`);
-        this.lastObservedPlayerHp = state.playerHp;
-        this.lastObservedEnemyHp = state.enemyHp;
-      }
-      if (this.lastObservedMatchResult !== state.matchResult && state.matchResult) {
-        this.logDebug('info', `Match over: ${state.matchResult.winner} (${state.matchResult.reason})`);
-        this.showToast('info', `Match over: ${state.matchResult.winner}`);
-        this.lastObservedMatchResult = state.matchResult;
-      } else if (this.lastObservedMatchResult !== state.matchResult) {
-        this.lastObservedMatchResult = state.matchResult;
-      }
-    }
-    this.renderer.render(state);
-    this.updateCanvasTooltip(state);
-    this.handleSfx(state);
-    this.updateRoundResultOverlay(state);
-
-    this.phasePill.textContent =
-      state.phase === 'DEPLOYMENT'
-        ? state.intermissionMsRemaining > 0
-          ? `Phase: Deployment (${Math.ceil(state.intermissionMsRemaining / 1000)}s)`
-          : 'Phase: Deployment'
-        : state.phase === 'BATTLE'
-          ? `Phase: Battle (${Math.max(0, Math.ceil((GAME_CONFIG.battleMaxTimeMs - state.battleTimeMs) / 1000))}s)`
-          : `Phase: Intermission (${Math.ceil(state.intermissionMsRemaining / 1000)}s)`;
-
-    this.turnPill.textContent = `Turn: ${state.turn}`;
-    const phaseLabel = state.phase === 'BATTLE' ? 'Battle' : 'Prep';
-    this.roundBanner.textContent = `Round ${state.turn} - ${phaseLabel}`;
-    const debtText = state.goldDebtNextTurn > 0 ? ` (Debt -${state.goldDebtNextTurn} next)` : '';
-    this.goldPill.textContent = `Gold: ${state.gold}${debtText}`;
-    const playerHpText = formatHp(state.playerHp);
-    const enemyHpText = formatHp(state.enemyHp);
-    this.hpPill.textContent = `HP: You ${playerHpText} | Enemy ${enemyHpText}`;
-    const placementsLeft = Math.max(0, state.placementSlots - state.placementsUsedThisTurn);
-    this.placementsPill.textContent = `Unit placements: ${state.placementsUsedThisTurn}/${state.placementSlots} (${placementsLeft} left)`;
-
-    const playerUnits = state.units.filter(u => u.team === 'PLAYER').length;
-    const enemyUnits = state.units.filter(u => u.team === 'ENEMY').length;
-    this.unitsPill.textContent = `Units: You ${playerUnits} vs Enemy ${enemyUnits}`;
-
-    const canDeploy = (state.phase === 'DEPLOYMENT' || state.phase === 'INTERMISSION') && !state.matchResult;
-    const canReady = (state.phase === 'DEPLOYMENT' || state.phase === 'INTERMISSION') && !state.matchResult;
-
-    for (const [unitType, btn] of this.unitButtons.entries()) {
-      const blueprint = getUnitBlueprint(unitType);
-      const unlocked = state.unlockedUnits[unitType];
-      const costLabel = unlocked ? `Place ${blueprint.placementCost}g` : `Unlock ${blueprint.unlockCost}g`;
-      btn.setText(`${blueprint.name} (${costLabel})`);
-      btn.toggleClass('btn--locked', !unlocked);
-      btn.toggleClass('btn--unlocked', unlocked);
-      btn.setAriaDisabled(!canDeploy);
-      btn.setActive(state.selectedPlacementKind === 'UNIT' && unitType === state.selectedUnitType);
-    }
-
-    for (const [buildingType, btn] of this.buildingButtons.entries()) {
-      const blueprint = getBuildingBlueprint(buildingType);
-      const unlocked = state.unlockedBuildings[buildingType];
-      const costLabel = unlocked ? `Place ${blueprint.placementCost}g` : `Unlock ${blueprint.unlockCost}g`;
-      const maxCount = blueprint.maxCount ?? 1;
-      const placedCount = state.buildings.filter(b => b.type === buildingType && b.team === 'PLAYER').length;
-      btn.setText(`${blueprint.name} (${costLabel})`);
-      btn.toggleClass('btn--locked', !unlocked);
-      btn.toggleClass('btn--unlocked', unlocked);
-      btn.setAriaDisabled(!canDeploy);
-      btn.setActive(state.selectedPlacementKind === 'BUILDING' && buildingType === state.selectedBuildingType);
-      const countEl = this.buildingCountEls.get(buildingType);
-      if (countEl) {
-        countEl.textContent = `${placedCount}/${maxCount}`;
-        countEl.classList.toggle('game__building-count--full', placedCount >= maxCount);
-        countEl.classList.toggle('game__building-count--locked', !unlocked);
-      }
-    }
-    this.updateBuildingTooltips(state);
-
-    if (state.selectedPlacementKind === 'BUILDING') {
-      const selectedBlueprint = getBuildingBlueprint(state.selectedBuildingType);
-      const selectedUnlocked = state.unlockedBuildings[state.selectedBuildingType];
-      const selectedFootprint = getBuildingFootprint(state.selectedBuildingType);
-      const sizeText = ` | Size ${selectedFootprint.width}x${selectedFootprint.height}`;
-      const costLabel = selectedUnlocked
-        ? `Place ${selectedBlueprint.placementCost}g`
-        : `Unlock ${selectedBlueprint.unlockCost}g`;
-      const maxCount = selectedBlueprint.maxCount ?? 1;
-      const placedCount = state.buildings.filter(
-        b => b.type === state.selectedBuildingType && b.team === 'PLAYER'
-      ).length;
-      const limitReached = placedCount >= maxCount;
-      const existingBuilding =
-        state.buildings.find(b => b.type === state.selectedBuildingType && b.team === 'PLAYER') ?? null;
-      const buildingTier = existingBuilding?.tier ?? 1;
-      const tierLabel = toRoman(buildingTier);
-      const buildingStats = getBuildingStats(state.selectedBuildingType, buildingTier);
-      const incomeText = buildingStats.goldPerTurn > 0 ? ` | Income +${buildingStats.goldPerTurn}g/turn` : '';
-      const attackStats = getBuildingAttackStats(state.selectedBuildingType, buildingTier);
-      const attackText = attackStats
-        ? ` | ATK ${attackStats.attackDamage} | RNG ${attackStats.attackRange} | TGTS ${attackStats.maxTargets} | CD ${(attackStats.attackCooldownMs / 1000).toFixed(2)}s`
-        : '';
-      const spawnInfo = getBuildingSpawnInfo(state.selectedBuildingType, buildingTier);
-      const spawnUnitLabel = spawnInfo ? spawnInfo.unitType.toLowerCase() : '';
-      const spawnUnitSuffix = spawnInfo && spawnInfo.countPerInterval !== 1 ? 's' : '';
-      const spawnText = spawnInfo ? ` | Spawns ${spawnInfo.countPerInterval} ${spawnUnitLabel}${spawnUnitSuffix}/s` : '';
-
-      this.unitInfoEl.classList.toggle('unit-info--locked', !selectedUnlocked);
-      this.unitInfoTitleEl.textContent = `${selectedBlueprint.name}${tierLabel ? ` Tier ${tierLabel}` : ''} - ${
-        selectedUnlocked ? 'Unlocked' : 'Locked'
-      }`;
-      this.unitInfoStatsEl.textContent = `${costLabel} | HP ${buildingStats.maxHp} | Aggro ${buildingStats.aggroRange}${sizeText}${attackText}${incomeText}${spawnText} | Limit ${maxCount} per player`;
-      if (!selectedUnlocked) {
-        this.unitInfoHintEl.textContent = canDeploy
-          ? `Tap ${selectedBlueprint.name} to unlock.`
-          : 'Unlocking is disabled during battle.';
-      } else if (!canDeploy) {
-        this.unitInfoHintEl.textContent = 'Placements are locked during battle.';
-      } else if (limitReached) {
-        this.unitInfoHintEl.textContent = `${selectedBlueprint.name} placed ${placedCount}/${maxCount}. Destroyed buildings must be rebuilt.`;
-      } else {
-        this.unitInfoHintEl.textContent = `Tap a player cell to place. Enemy flanks unlock on turn ${GAME_CONFIG.flankUnlockTurn} (green); your flank lanes are enemy-only (red). Limit ${maxCount} per player. Buildings do not use placement slots.`;
-      }
-    } else {
-      const selectedBlueprint = getUnitBlueprint(state.selectedUnitType);
-      const selectedUnlocked = state.unlockedUnits[state.selectedUnitType];
-      const selectedStats = getUnitStats(state.selectedUnitType, 1);
-      const selectedFootprint = getPlacementFootprint(state.selectedUnitType);
-      const selectedSquadSize = getPlacementOffsets(state.selectedUnitType).length;
-      const rangeSuffix = selectedBlueprint.attackDistance === 'CHEBYSHEV' ? ' (diag)' : '';
-      const aoeText = selectedBlueprint.aoeRadius ? ` | AOE ${selectedBlueprint.aoeRadius}` : '';
-      const sizeText =
-        selectedFootprint.width > 1 || selectedFootprint.height > 1
-          ? ` | Size ${selectedFootprint.width}x${selectedFootprint.height}`
-          : '';
-      const squadText = selectedSquadSize > 1 ? ` | Squad x${selectedSquadSize}` : '';
-      const costLabel = selectedUnlocked
-        ? `Place ${selectedBlueprint.placementCost}g`
-        : `Unlock ${selectedBlueprint.unlockCost}g`;
-
-      this.unitInfoEl.classList.toggle('unit-info--locked', !selectedUnlocked);
-      this.unitInfoTitleEl.textContent = `${selectedBlueprint.name} - ${selectedUnlocked ? 'Unlocked' : 'Locked'}`;
-      const selectedMoveSpeed = getUnitMoveSpeed(state.selectedUnitType);
-      const selectedMoveText = selectedMoveSpeed.toFixed(2);
-      this.unitInfoStatsEl.textContent = `${costLabel} | T1 HP ${selectedStats.maxHp} | ATK ${selectedStats.attackDamage} | RNG ${selectedBlueprint.attackRange}${rangeSuffix}${aoeText} | MOV ${selectedMoveText}${sizeText}${squadText}`;
-      this.unitInfoHintEl.textContent = selectedUnlocked
-        ? canDeploy
-          ? `Tap a player cell to place. Enemy flanks unlock on turn ${GAME_CONFIG.flankUnlockTurn} (green); your flank lanes are enemy-only (red). Tap your unit to view upgrades.`
-          : 'Placements are locked during battle.'
-        : canDeploy
-          ? `Tap ${selectedBlueprint.name} to unlock.`
-          : 'Unlocking is disabled during battle.';
-    }
-
-    this.buySlotBtn.setAriaDisabled(!canDeploy || state.gold < state.nextPlacementSlotCost);
-    this.buySlotBtn.setText(`Buy Slot (${state.nextPlacementSlotCost}g)`);
-    this.loanBtn.setAriaDisabled(!canDeploy || state.loanUsedThisTurn);
-    this.loanBtn.setText(state.loanUsedThisTurn ? 'Loan Used' : '+2 Gold');
-    const upgradeAllSummary = this.getUpgradeAllSummary(state);
-    const upgradeAllCost = upgradeAllSummary.cost;
-    const upgradeAllCount = upgradeAllSummary.readyCount;
-    const upgradedThisTurnCount = state.deployments.filter(d => d.lastUpgradeTurn === state.turn).length;
-    const canUpgradeAll = canDeploy && upgradeAllCost > 0 && state.gold >= upgradeAllCost;
-    this.upgradeAllBtn.setAriaDisabled(!canUpgradeAll);
-    this.upgradeAllBtn.setText(`Upgrade All (${upgradeAllCost}g)`);
-    let upgradeAllTooltip = 'Upgrade all units that have enough XP. Each unit can upgrade once per turn.';
-    if (!canDeploy) {
-      upgradeAllTooltip = 'Upgrade all units between battles only.';
-    } else if (upgradeAllCount === 0) {
-      upgradeAllTooltip =
-        upgradedThisTurnCount > 0
-          ? 'All eligible units already upgraded this turn.'
-          : 'No units are ready to upgrade yet.';
-    } else if (state.gold < upgradeAllCost) {
-      upgradeAllTooltip = `Need ${upgradeAllCost}g to upgrade ${upgradeAllCount} unit${upgradeAllCount === 1 ? '' : 's'} (you have ${state.gold}g).`;
-    } else {
-      upgradeAllTooltip = `Upgrade ${upgradeAllCount} unit${upgradeAllCount === 1 ? '' : 's'} for ${upgradeAllCost}g total.`;
-    }
-    this.setUpgradeAllTooltip(upgradeAllTooltip);
-    this.nextTurnBtn.setAriaDisabled(!canReady);
-    const readyLabel =
-      state.intermissionMsRemaining > 0 ? `Ready (${Math.ceil(state.intermissionMsRemaining / 1000)}s)` : 'Ready';
-    this.nextTurnBtn.setText(canReady ? readyLabel : 'Ready');
-
-    const msg = state.message;
-    if (!msg) {
-      this.messageEl.textContent = '';
-      this.messageEl.className = 'message message--hidden';
-      this.messageEl.hidden = true;
-    } else {
-      this.messageEl.textContent = msg.text;
-      this.messageEl.className = `message message--${msg.kind}`;
-      this.messageEl.hidden = false;
-      if (msg.kind === 'error') {
-        this.logDebug('error', msg.text, `turn=${state.turn} phase=${state.phase}`);
-        this.showToast('error', msg.text);
-      }
-    }
-
-    if (this.debugVerbose) {
-      if (state.phase === 'BATTLE') {
-        const sec = Math.floor(state.battleTimeMs / 1000);
-        if (sec !== this.lastVerboseBattleSecond) {
-          this.lastVerboseBattleSecond = sec;
-          const playerAlive = state.units.filter(u => u.team === 'PLAYER' && u.hp > 0).length;
-          const enemyAlive = state.units.filter(u => u.team === 'ENEMY' && u.hp > 0).length;
-          this.logDebug('info', `Battle t=${sec}s alive=${playerAlive}v${enemyAlive}`);
+        if (limit(s, p) || price(s, p) > s.gold) {
+          const reason = limit(s, p)
+            ? 'aggroRange' in blueprint(p)
+              ? 'Building limit reached.'
+              : 'No troop slots left this round.'
+            : 'Requires ' + (price(s, p) - s.gold) + ' more gold.';
+          this.modal(entry(p) + '<p>' + reason + '</p>' + closeButton);
+          return;
         }
-      } else {
-        this.lastVerboseBattleSecond = null;
+        this.clearSelection();
+        this.order = { piece: p };
+        this.renderPlan();
+        break;
       }
-
-      const isPrepPhase = state.phase === 'INTERMISSION' || state.phase === 'DEPLOYMENT';
-      if (isPrepPhase && state.intermissionMsRemaining > 0) {
-        const sec = Math.ceil(state.intermissionMsRemaining / 1000);
-        if (sec !== this.lastVerboseIntermissionSecond) {
-          this.lastVerboseIntermissionSecond = sec;
-          this.logDebug('info', `Prep timer: ${sec}s (turn ${state.turn})`);
+      case 'details':
+        if (this.order) this.modal(entry(this.order.piece) + closeButton);
+        break;
+      case 'auto':
+        this.commit(reinforce(s));
+        break;
+      case 'loan':
+        this.commit(gameReducer(s, { type: 'TAKE_LOAN' }));
+        break;
+      case 'slot':
+        this.commit(gameReducer(s, { type: 'BUY_PLACEMENT_SLOT' }));
+        break;
+      case 'cancel':
+        this.cancel();
+        break;
+      case 'undo':
+        if (this.undo.length) this.commit(this.undo.pop()!, true);
+        break;
+      case 'promote':
+        this.commit(gameReducer(s, { type: 'UPGRADE_ALL_UNITS' }));
+        break;
+      case 'upgrade':
+        if (this.actor) {
+          const a = this.actor;
+          this.commit(
+            gameReducer(
+              s,
+              'xp' in a
+                ? { type: 'UPGRADE_UNIT', unitId: a.id }
+                : { type: 'UPGRADE_BUILDING', buildingId: a.id, buildingType: a.type }
+            )
+          );
         }
-      } else {
-        this.lastVerboseIntermissionSecond = null;
-      }
+        break;
     }
   }
-
-  private updateDebugStats(state: GameState): void {
-    const playerAlive = state.units.filter(u => u.team === 'PLAYER' && u.hp > 0).length;
-    const enemyAlive = state.units.filter(u => u.team === 'ENEMY' && u.hp > 0).length;
-    const prep = state.intermissionMsRemaining > 0 ? `${Math.ceil(state.intermissionMsRemaining / 1000)}s` : '0s';
-    const battle = state.battleTimeMs > 0 ? `${Math.floor(state.battleTimeMs / 1000)}s` : '0s';
-    const playerHpText = formatHp(state.playerHp);
-    const enemyHpText = formatHp(state.enemyHp);
-    this.debugStatsEl.textContent = `T${state.turn} ${state.phase} | HP ${playerHpText}-${enemyHpText} | Units ${playerAlive}v${enemyAlive} | Prep ${prep} | Battle ${battle}`;
-  }
-
-
-  private updateSelectedUnitPanel(state: GameState): void {
-    const canModify = (state.phase === 'DEPLOYMENT' || state.phase === 'INTERMISSION') && !state.matchResult;
-    const selected = state.selectedUnitId
-      ? state.deployments.find(d => d.id === state.selectedUnitId) ?? null
-      : null;
-
-    if (!selected) {
-      this.selectedUnitPanel.classList.add('unit-upgrade--empty');
-      this.selectedUnitPanel.classList.remove('unit-upgrade--ready');
-      this.selectedUnitSummaryEl.textContent = 'Select a unit on the map to view upgrades.';
-      this.selectedUnitSelectHintEl.textContent = '';
-      this.selectedUnitStatsEl.textContent = '';
-      this.selectedUnitXpEl.textContent = '';
-      this.selectedUnitXpBar.classList.add('unit-upgrade__bar--hidden');
-      this.selectedUnitXpFill.style.width = '0%';
-      this.selectedUnitLevelsEl.textContent = '';
-      this.selectedUnitReqEl.textContent = '';
-      this.selectedUnitTechEl.textContent = 'Select a unit to preview tech upgrades (coming soon).';
-      this.upgradeUnitBtn.setText('Upgrade');
-      this.upgradeUnitBtn.setAriaDisabled(true);
+  private key = (e: KeyboardEvent) => {
+    if (this.panel.open || e.altKey || e.metaKey || e.ctrlKey || e.target instanceof HTMLInputElement) return;
+    const k = e.key.toLowerCase();
+    if (e.repeat && !k.startsWith('arrow')) return;
+    if (k === 'escape') {
+      if (this.order || this.actor) this.cancel();
+      else this.modal(views.menu(this.saved, this.demo));
       return;
     }
-
-    const blueprint = getUnitBlueprint(selected.type);
-    const tier = selected.tier ?? 1;
-    const nextTier = tier + 1;
-    const tierLabel = toRoman(tier);
-    const nextTierLabel = toRoman(nextTier);
-    const currentStats = getUnitStats(selected.type, tier);
-    const nextStats = getUnitStats(selected.type, nextTier);
-    const moveSpeed = getUnitMoveSpeed(selected.type);
-    const moveSpeedText = moveSpeed.toFixed(2);
-    const rangeSuffix = blueprint.attackDistance === 'CHEBYSHEV' ? ' (diag)' : '';
-    const aoeText = blueprint.aoeRadius ? ` | AOE ${blueprint.aoeRadius}` : '';
-    const footprint = getUnitFootprint(selected.type);
-    const sizeText =
-      footprint.width > 1 || footprint.height > 1 ? ` | Size ${footprint.width}x${footprint.height}` : '';
-    const squadSize = getPlacementOffsets(selected.type).length;
-    const squadText = squadSize > 1 ? ` | Squad x${squadSize}` : '';
-    const requiredXp = xpRequiredForTier(selected.type, tier);
-    const cost = blueprint.placementCost;
-    const hasXp = selected.xp >= requiredXp;
-    const hasGold = state.gold >= cost;
-    const upgradedThisTurn = selected.lastUpgradeTurn === state.turn;
-    const canUpgrade = canModify && hasXp && hasGold && !upgradedThisTurn;
-
-    this.selectedUnitPanel.classList.remove('unit-upgrade--empty');
-    this.selectedUnitSummaryEl.textContent = `${blueprint.name} Tier ${tierLabel || tier} | (${selected.x}, ${selected.y})`;
-    this.selectedUnitSelectHintEl.textContent = 'Tap the unit again to deselect.';
-    this.selectedUnitStatsEl.textContent = `HP ${currentStats.maxHp} | ATK ${currentStats.attackDamage} | RNG ${blueprint.attackRange}${rangeSuffix}${aoeText} | MOV ${moveSpeedText}${sizeText}${squadText}`;
-    const cappedXp = Math.min(selected.xp, requiredXp);
-    const xpSuffix = hasXp ? ' (capped)' : '';
-    this.selectedUnitXpEl.textContent = `XP ${cappedXp}/${requiredXp}${xpSuffix}`;
-    const xpProgress = requiredXp > 0 ? Math.min(1, cappedXp / requiredXp) : 0;
-    this.selectedUnitXpBar.classList.remove('unit-upgrade__bar--hidden');
-    this.selectedUnitXpFill.style.width = `${Math.round(xpProgress * 100)}%`;
-    this.selectedUnitXpBar.setAttribute('aria-valuemin', '0');
-    this.selectedUnitXpBar.setAttribute('aria-valuemax', '100');
-    this.selectedUnitXpBar.setAttribute('aria-valuenow', `${Math.round(xpProgress * 100)}`);
-    this.selectedUnitLevelsEl.textContent = `Next Tier ${nextTierLabel || nextTier}: HP ${nextStats.maxHp} | ATK ${nextStats.attackDamage} | MOV ${moveSpeedText}`;
-    this.selectedUnitTechEl.textContent = 'Tech upgrades coming soon.';
-
-    if (!canModify) {
-      this.selectedUnitReqEl.textContent = 'Upgrades are available between battles.';
-    } else if (upgradedThisTurn) {
-      this.selectedUnitReqEl.textContent = 'Already upgraded this turn.';
-    } else if (!hasXp && !hasGold) {
-      this.selectedUnitReqEl.textContent = `Needs ${requiredXp} XP and ${cost}g.`;
-    } else if (!hasXp) {
-      this.selectedUnitReqEl.textContent = `Needs ${requiredXp} XP to upgrade.`;
-    } else if (!hasGold) {
-      this.selectedUnitReqEl.textContent = `Needs ${cost}g to upgrade. XP capped.`;
-    } else {
-      this.selectedUnitReqEl.textContent = `Ready to upgrade for ${cost}g.`;
-    }
-
-    this.selectedUnitPanel.classList.toggle('unit-upgrade--ready', canUpgrade);
-    const upgradeLabel = canUpgrade ? `Upgrade to Tier ${nextTierLabel || nextTier} (${cost}g)` : `Upgrade (${cost}g)`;
-    this.upgradeUnitBtn.setText(upgradeLabel);
-    this.upgradeUnitBtn.setAriaDisabled(!canUpgrade);
-  }
-
-  private updateBuildingUpgradePanel(state: GameState): void {
-    const canModify = (state.phase === 'DEPLOYMENT' || state.phase === 'INTERMISSION') && !state.matchResult;
-    const blueprint = getBuildingBlueprint(state.selectedBuildingType);
-    const building =
-      state.buildings.find(b => b.type === state.selectedBuildingType && b.team === 'PLAYER') ?? null;
-    const upgradeCost = blueprint.placementCost;
-
-    if (!building) {
-      this.buildingUpgradePanel.classList.add('building-upgrade--empty');
-      this.buildingUpgradePanel.classList.remove('building-upgrade--ready');
-      this.buildingUpgradeSummaryEl.textContent = `${blueprint.name} upgrades`;
-      this.buildingUpgradeStatsEl.textContent = `Place a ${blueprint.name} to unlock upgrades.`;
-      if (!state.unlockedBuildings[state.selectedBuildingType]) {
-        this.buildingUpgradeHintEl.textContent = `Unlock ${blueprint.name} for ${blueprint.unlockCost}g to start.`;
-      } else {
-        this.buildingUpgradeHintEl.textContent = 'Upgrades unlock after the building survives a battle.';
-      }
-      this.upgradeBuildingBtn.setText(`Upgrade (${upgradeCost}g)`);
-      this.upgradeBuildingBtn.setAriaDisabled(true);
+    if (k === 'd') {
+      this.debugCollapsed = !this.debugCollapsed;
+      this.node('pre').hidden = this.debugCollapsed;
       return;
     }
-
-    const tier = building.tier ?? 1;
-    const nextTier = tier + 1;
-    const tierLabel = toRoman(tier);
-    const nextTierLabel = toRoman(nextTier);
-    const stats = getBuildingStats(building.type, tier);
-    const nextStats = getBuildingStats(building.type, nextTier);
-    const attackStats = getBuildingAttackStats(building.type, tier);
-    const nextAttackStats = getBuildingAttackStats(building.type, nextTier);
-    const spawnInfo = getBuildingSpawnInfo(building.type, tier);
-    const nextSpawnInfo = getBuildingSpawnInfo(building.type, nextTier);
-    const spawnUnitLabel = spawnInfo ? spawnInfo.unitType.toLowerCase() : '';
-    const spawnUnitSuffix = spawnInfo && spawnInfo.countPerInterval !== 1 ? 's' : '';
-    const nextSpawnUnitSuffix = nextSpawnInfo && nextSpawnInfo.countPerInterval !== 1 ? 's' : '';
-    const spawnText = spawnInfo ? ` Spawns ${spawnInfo.countPerInterval} ${spawnUnitLabel}${spawnUnitSuffix}/s.` : '';
-    const nextSpawnText = nextSpawnInfo
-      ? ` Spawns ${nextSpawnInfo.countPerInterval} ${spawnUnitLabel}${nextSpawnUnitSuffix}/s.`
-      : '';
-    const incomeText = stats.goldPerTurn > 0 ? ` Income +${stats.goldPerTurn}g/turn.` : '';
-    const nextIncomeText = nextStats.goldPerTurn > 0 ? ` Income +${nextStats.goldPerTurn}g/turn.` : '';
-    const attackText = attackStats
-      ? ` Attack ${attackStats.attackDamage} | Range ${attackStats.attackRange} | CD ${(attackStats.attackCooldownMs / 1000).toFixed(2)}s.`
-      : '';
-    const nextAttackText = nextAttackStats
-      ? ` Attack ${nextAttackStats.attackDamage} | Range ${nextAttackStats.attackRange} | CD ${(
-          nextAttackStats.attackCooldownMs / 1000
-        ).toFixed(2)}s.`
-      : '';
-
-    this.buildingUpgradePanel.classList.remove('building-upgrade--empty');
-    this.buildingUpgradeSummaryEl.textContent = `${blueprint.name} Tier ${tierLabel || tier}`;
-    this.buildingUpgradeStatsEl.textContent =
-      `Current: HP ${stats.maxHp} | Aggro ${stats.aggroRange}.${attackText}${incomeText}${spawnText}` +
-      ` Next ${nextTierLabel || nextTier}: HP ${nextStats.maxHp} | Aggro ${nextStats.aggroRange}.${nextAttackText}${nextIncomeText}${nextSpawnText}`;
-
-    const upgradeReady = building.upgradeReady;
-    const canUpgrade = canModify && upgradeReady && state.gold >= upgradeCost;
-    this.buildingUpgradePanel.classList.toggle('building-upgrade--ready', canUpgrade);
-    const upgradeLabel = canUpgrade
-      ? `Upgrade to Tier ${nextTierLabel || nextTier} (${upgradeCost}g)`
-      : `Upgrade (${upgradeCost}g)`;
-    this.upgradeBuildingBtn.setText(upgradeLabel);
-    this.upgradeBuildingBtn.setAriaDisabled(!canUpgrade);
-
-    if (!canModify) {
-      this.buildingUpgradeHintEl.textContent = 'Upgrades are available between battles only.';
-    } else if (!upgradeReady) {
-      this.buildingUpgradeHintEl.textContent = 'Survive a battle to unlock the next upgrade.';
-    } else if (state.gold < upgradeCost) {
-      this.buildingUpgradeHintEl.textContent = `Need ${upgradeCost}g to upgrade (you have ${state.gold}g).`;
-    } else {
-      this.buildingUpgradeHintEl.textContent = `Ready to upgrade to Tier ${nextTierLabel || nextTier}.`;
-    }
-  }
-
-  private updateCanvasTooltip(state: GameState): void {
-    if (!state.hoveredCell) {
-      if (this.canvasTooltipTimer) {
-        window.clearTimeout(this.canvasTooltipTimer);
-        this.canvasTooltipTimer = null;
-      }
-      this.pendingCanvasTooltipKey = null;
-      if (this.lastCanvasTooltipKey) {
-        this.tooltip.hide();
-        this.lastCanvasTooltipKey = null;
-      }
+    if (k === ' ') {
+      e.preventDefault();
+      if (this.mode === 'plan') this.fight(false);
+      else this.el.querySelector<HTMLElement>('[data-do=pause]')?.click();
       return;
     }
-
-    const cell = state.hoveredCell;
-    const key = `${cell.x},${cell.y}`;
-    if (key === this.lastCanvasTooltipKey) return;
-    if (this.canvasTooltipTimer && key === this.pendingCanvasTooltipKey) return;
-
-    if (this.canvasTooltipTimer) {
-      window.clearTimeout(this.canvasTooltipTimer);
-      this.canvasTooltipTimer = null;
+    if (this.mode !== 'plan') return;
+    if (k === 'z' && this.undo.length) {
+      this.commit(this.undo.pop()!, true);
+      return;
     }
-
-    this.pendingCanvasTooltipKey = key;
-    this.tooltip.hide();
-    this.lastCanvasTooltipKey = null;
-
-    this.canvasTooltipTimer = window.setTimeout(() => {
-      this.canvasTooltipTimer = null;
-      const current = this.store.getState();
-      if (!current.hoveredCell) return;
-      const currentKey = `${current.hoveredCell.x},${current.hoveredCell.y}`;
-      if (currentKey !== key) return;
-
-      const text = this.getCellTooltipText(current, current.hoveredCell);
-      if (!text) return;
-
-      const canvasRect = this.canvas.getBoundingClientRect();
-      const center = this.renderer.cellToCanvasCenter(current, current.hoveredCell);
-      this.tooltip.showAtClientPoint(text, canvasRect.left + center.x, canvasRect.top + center.y, 'top');
-      this.lastCanvasTooltipKey = key;
-      this.pendingCanvasTooltipKey = null;
-    }, 140);
+    if (/^[1-6]$/.test(k)) {
+      this.act('card-' + (Number(k) - 1), this.canvas);
+      this.canvas.focus({ preventScroll: true });
+      return;
+    }
+    if (k.startsWith('arrow')) {
+      e.preventDefault();
+      this.canvas.focus({ preventScroll: true });
+      const { x, y } = this.hover ?? { x: 17, y: 14 };
+      this.hover = {
+        x: Math.max(0, Math.min(34, x + Number(k === 'arrowright') - Number(k === 'arrowleft'))),
+        y: Math.max(0, Math.min(19, y + Number(k === 'arrowdown') - Number(k === 'arrowup'))),
+      };
+    }
+    if (k === 'enter' && this.hover && document.activeElement === this.canvas) {
+      e.preventDefault();
+      const cell = this.hover;
+      this.pick(cell);
+      this.hover = cell;
+    }
+  };
+  public getElement() {
+    return this.el;
   }
-
-  private showCellTooltipAtClientPoint(cell: CellCoord, clientX: number, clientY: number): void {
-    if (this.canvasTooltipTimer) {
-      window.clearTimeout(this.canvasTooltipTimer);
-      this.canvasTooltipTimer = null;
-    }
-    this.pendingCanvasTooltipKey = null;
-    const state = this.store.getState();
-    const text = this.getCellTooltipText(state, cell);
-    if (!text) return;
-
-    const key = `${cell.x},${cell.y}`;
-    this.lastCanvasTooltipKey = key;
-    this.tooltip.showAtClientPoint(text, clientX, clientY, 'top');
-
-    window.setTimeout(() => {
-      if (this.lastCanvasTooltipKey !== key) return;
-      this.tooltip.hide();
-      this.lastCanvasTooltipKey = null;
-    }, 1600);
-  }
-
-  private getCellTooltipText(state: GameState, cell: CellCoord): string | null {
-    const zone = getCellZone(state.grid, cell);
-    if (!zone) return null;
-    const coordText = `(${cell.x}, ${cell.y})`;
-    const flankCols = GAME_CONFIG.flankColsPerSide;
-    const flankUnlockTurn = GAME_CONFIG.flankUnlockTurn;
-    const flankActive = state.turn >= flankUnlockTurn;
-    const flankDescriptor = `${flankCols} columns on each edge`;
-    const flankDelaySeconds = Math.ceil(GAME_CONFIG.flankDeployDelayMs / 1000);
-    const flankDelayNote =
-      flankDelaySeconds > 0 ? ` Deployments here activate after ${flankDelaySeconds}s in battle.` : '';
-    const playerFlank = isPlayerFlankCell(state.grid, cell, flankCols);
-    const enemyFlank = isEnemyFlankCell(state.grid, cell, flankCols);
-
-    const unit = getUnitAt(state.units, cell);
-    if (unit) {
-      const blueprint = getUnitBlueprint(unit.type);
-      const aoeText = blueprint.aoeRadius ? `, AOE ${blueprint.aoeRadius}` : '';
-      const tierText = toRoman(unit.tier);
-      const tierSuffix = tierText ? ` ${tierText}` : '';
-      const requiredXp = xpRequiredForTier(unit.type, unit.tier);
-      const cappedXp = Math.min(unit.xp, requiredXp);
-      const xpText =
-        unit.xp >= requiredXp ? `${cappedXp}/${requiredXp} (capped)` : `${unit.xp}/${requiredXp}`;
-      const stats = getUnitStats(unit.type, unit.tier);
-      const moveSpeed = getUnitMoveSpeed(unit.type);
-      const moveSpeedText = moveSpeed.toFixed(2);
-      const inactiveSeconds = Math.ceil(unit.inactiveMsRemaining / 1000);
-      const inactiveNote =
-        unit.inactiveMsRemaining > 0
-          ? ` Activating in ${inactiveSeconds}s (can be attacked; cannot attack).`
-          : '';
-      const upgradeHint =
-        unit.team === 'PLAYER' && (state.phase === 'DEPLOYMENT' || state.phase === 'INTERMISSION')
-          ? ` Tap to view upgrades: ${blueprint.placementCost}g, XP ${requiredXp} (once per turn).`
-          : '';
-      const statusParts: string[] = [];
-      if (unit.bleedStacks > 0) statusParts.push(`Bleed ${unit.bleedStacks}`);
-      if ((unit.roundDamageBonusPct ?? 0) > 0) statusParts.push(`Round ATK +${Math.round((unit.roundDamageBonusPct ?? 0) * 100)}%`);
-      if ((unit.roundKillBlows ?? 0) > 0) statusParts.push(`Kills ${unit.roundKillBlows}`);
-      if (unit.type === 'KNIGHT') {
-        statusParts.push(`DMG reduction ${Math.round(getKnightDamageReductionPctForTier(unit.tier) * 100)}%`);
-      }
-      const statusText = statusParts.length > 0 ? ` Status: ${statusParts.join(' | ')}.` : '';
-      return `${coordText} ${blueprint.name}${tierSuffix} (${unit.team === 'PLAYER' ? 'You' : 'Enemy'}): HP ${unit.hp}/${stats.maxHp}, ATK ${stats.attackDamage}, RNG ${blueprint.attackRange}${aoeText}, MOV ${moveSpeedText}, XP ${xpText}.${statusText}${inactiveNote}${upgradeHint}`;
-    }
-
-    const building = getBuildingAt(state.buildings, cell);
-    if (building) {
-      const blueprint = getBuildingBlueprint(building.type);
-      const footprint = getBuildingFootprint(building.type);
-      const stats = getBuildingStats(building.type, building.tier ?? 1);
-      const tierLabel = toRoman(building.tier ?? 1);
-      const tierText = tierLabel ? ` ${tierLabel}` : '';
-      const incomeText = stats.goldPerTurn > 0 ? `, Income +${stats.goldPerTurn}g/turn` : '';
-      const attackStats = getBuildingAttackStats(building.type, building.tier ?? 1);
-      const attackText = attackStats
-        ? `, ATK ${attackStats.attackDamage} | RNG ${attackStats.attackRange} | TGTS ${attackStats.maxTargets} | CD ${(attackStats.attackCooldownMs / 1000).toFixed(2)}s`
-        : '';
-      const combatBonusParts: string[] = [];
-      if ((building.roundAttackSpeedBonusPct ?? 0) > 0) combatBonusParts.push(`Round ASPD +${Math.round((building.roundAttackSpeedBonusPct ?? 0) * 100)}%`);
-      if ((building.roundSpawnRateBonusPct ?? 0) > 0) combatBonusParts.push(`Round spawn rate +${Math.round((building.roundSpawnRateBonusPct ?? 0) * 100)}%`);
-      const combatBonusText = combatBonusParts.length > 0 ? `, ${combatBonusParts.join(' | ')}` : '';
-      const spawnInfo = getBuildingSpawnInfo(building.type, building.tier ?? 1);
-      const spawnUnitLabel = spawnInfo ? spawnInfo.unitType.toLowerCase() : '';
-      const spawnUnitSuffix = spawnInfo && spawnInfo.countPerInterval !== 1 ? 's' : '';
-      const spawnText = spawnInfo ? `, Spawns ${spawnInfo.countPerInterval} ${spawnUnitLabel}${spawnUnitSuffix}/s` : '';
-      const canModify = (state.phase === 'DEPLOYMENT' || state.phase === 'INTERMISSION') && !state.matchResult;
-      const upgradeNote =
-        building.team === 'PLAYER' && canModify && building.upgradeReady
-          ? ` Upgrade ready (${blueprint.placementCost}g).`
-          : '';
-      return `${coordText} ${blueprint.name}${tierText} (${building.team === 'PLAYER' ? 'You' : 'Enemy'}): HP ${building.hp}/${stats.maxHp}, Aggro ${stats.aggroRange}, Size ${footprint.width}x${footprint.height}${attackText}${incomeText}${spawnText}${combatBonusText}.${upgradeNote}`;
-    }
-
-    const isUnitPlacement = state.selectedPlacementKind === 'UNIT';
-    const selectionBlueprint = isUnitPlacement
-      ? getUnitBlueprint(state.selectedUnitType)
-      : getBuildingBlueprint(state.selectedBuildingType);
-    const selectionFootprint = isUnitPlacement
-      ? getPlacementFootprint(state.selectedUnitType)
-      : getBuildingFootprint(state.selectedBuildingType);
-    const selectionUnlocked = isUnitPlacement
-      ? state.unlockedUnits[state.selectedUnitType]
-      : state.unlockedBuildings[state.selectedBuildingType];
-    const selectionSizeHint =
-      selectionFootprint.width > 1 || selectionFootprint.height > 1
-        ? ` Requires ${selectionFootprint.width}x${selectionFootprint.height} space.`
-        : '';
-    const selectionIncomeHint = isUnitPlacement
-      ? ''
-      : (() => {
-          const stats = getBuildingStats(state.selectedBuildingType, 1);
-          return stats.goldPerTurn > 0 ? ` Income +${stats.goldPerTurn}g/turn.` : '';
-        })();
-    const selectionAttackHint = isUnitPlacement
-      ? ''
-      : (() => {
-          const attackStats = getBuildingAttackStats(state.selectedBuildingType, 1);
-          if (!attackStats) return '';
-          return ` ATK ${attackStats.attackDamage} | RNG ${attackStats.attackRange} | TGTS ${attackStats.maxTargets} | CD ${(attackStats.attackCooldownMs / 1000).toFixed(2)}s.`;
-        })();
-    const selectionSpawnHint = isUnitPlacement
-      ? ''
-      : (() => {
-          const spawnInfo = getBuildingSpawnInfo(state.selectedBuildingType, 1);
-          if (!spawnInfo) return '';
-          const spawnUnitLabel = spawnInfo.unitType.toLowerCase();
-          const spawnUnitSuffix = spawnInfo.countPerInterval !== 1 ? 's' : '';
-          return ` Spawns ${spawnInfo.countPerInterval} ${spawnUnitLabel}${spawnUnitSuffix}/s (+1/s per upgrade).`;
-        })();
-    const selectionSquadHint = isUnitPlacement
-      ? (() => {
-          const squadSize = getPlacementOffsets(state.selectedUnitType).length;
-          return squadSize > 1 ? ` Spawns ${squadSize} units.` : '';
-        })()
-      : '';
-    const maxCount = !isUnitPlacement ? getBuildingBlueprint(state.selectedBuildingType).maxCount ?? 1 : 0;
-    const placedCount = !isUnitPlacement
-      ? state.buildings.filter(b => b.type === state.selectedBuildingType && b.team === 'PLAYER').length
-      : 0;
-    const limitReached = !isUnitPlacement && placedCount >= maxCount;
-    const limitHint = !isUnitPlacement
-      ? limitReached
-        ? ` ${selectionBlueprint.name} placed ${placedCount}/${maxCount}. Cannot place more.`
-        : ` ${selectionBlueprint.name} placed ${placedCount}/${maxCount}.`
-      : '';
-
-    if (zone === 'PLAYER') {
-      if (playerFlank) {
-        const zoneLabel = `Player flank lane (${flankDescriptor})`;
-        const flankNote = flankActive
-          ? ` Enemy can deploy here on turn ${flankUnlockTurn} and later.${flankDelayNote}`
-          : ` Locked before turn ${flankUnlockTurn}; enemy deployment begins then.${flankDelayNote}`;
-        if (state.phase !== 'DEPLOYMENT' && state.phase !== 'INTERMISSION') {
-          return `${coordText} ${zoneLabel}: enemy-only lane. Deployments are locked during battle.${flankNote}`;
-        }
-        return `${coordText} ${zoneLabel}: enemy-only lane.${flankNote}`;
-      }
-
-      const zoneLabel = 'Player zone';
-      if (state.phase !== 'DEPLOYMENT' && state.phase !== 'INTERMISSION') {
-        return `${coordText} ${zoneLabel}: placements are locked during battle.`;
-      }
-      if (!selectionUnlocked) {
-        return `${coordText} ${zoneLabel}: ${selectionBlueprint.name} is locked. Unlock it first (${selectionBlueprint.unlockCost}g).${selectionSizeHint}${selectionSquadHint}${selectionAttackHint}${selectionIncomeHint}${selectionSpawnHint}`;
-      }
-      const placementsLeft = Math.max(0, state.placementSlots - state.placementsUsedThisTurn);
-      const placementsHint = isUnitPlacement
-        ? ` Placements left this turn: ${placementsLeft}.`
-        : ' Buildings do not use placement slots.';
-      return `${coordText} ${zoneLabel}: tap an empty cell to place ${selectionBlueprint.name} (${selectionBlueprint.placementCost}g).${placementsHint}${selectionSizeHint}${selectionSquadHint}${selectionAttackHint}${selectionIncomeHint}${selectionSpawnHint}${limitHint}`;
-    }
-
-    if (zone === 'ENEMY' && enemyFlank) {
-      const zoneLabel = `Enemy flank lane (${flankDescriptor})`;
-      if (!flankActive) {
-        return `${coordText} ${zoneLabel}: locked before turn ${flankUnlockTurn}. Unlocks for player deployment then.${flankDelayNote}`;
-      }
-      if (state.phase !== 'DEPLOYMENT' && state.phase !== 'INTERMISSION') {
-        return `${coordText} ${zoneLabel}: player-deployable flank. Deployments are locked during battle.${flankDelayNote}`;
-      }
-      if (!selectionUnlocked) {
-        return `${coordText} ${zoneLabel}: ${selectionBlueprint.name} is locked. Unlock it first (${selectionBlueprint.unlockCost}g).${selectionSizeHint}${selectionSquadHint}${selectionAttackHint}${selectionIncomeHint}${selectionSpawnHint}${flankDelayNote}`;
-      }
-      const placementsLeft = Math.max(0, state.placementSlots - state.placementsUsedThisTurn);
-      const placementsHint = isUnitPlacement
-        ? ` Placements left this turn: ${placementsLeft}.`
-        : ' Buildings do not use placement slots.';
-      return `${coordText} ${zoneLabel}: tap an empty cell to place ${selectionBlueprint.name} (${selectionBlueprint.placementCost}g).${placementsHint}${selectionSizeHint}${selectionSquadHint}${selectionAttackHint}${selectionIncomeHint}${selectionSpawnHint}${limitHint}${flankDelayNote}`;
-    }
-
-    if (zone === 'NEUTRAL') {
-      return `${coordText} Neutral zone: you can't place units here.`;
-    }
-
-    return `${coordText} Enemy zone: enemy spawns here. Player deployment is limited to the ${flankDescriptor} on turn ${flankUnlockTurn} and later.${flankDelayNote}`;
+  public destroy() {
+    window.cancelAnimationFrame(this.frame);
+    window.clearTimeout(this.toast);
+    window.removeEventListener('keydown', this.key);
+    document.removeEventListener('visibilitychange', this.visibility);
+    this.unbind();
+    this.resize.disconnect();
+    this.panel.close();
+    setMatchActive(false);
   }
 }
+const closeButton = '<button data-do="close" class="plain">Close</button>';

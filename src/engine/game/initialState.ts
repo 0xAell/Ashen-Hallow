@@ -22,7 +22,7 @@ const createUnlockedBuildings = (): Record<BuildingType, boolean> => ({
 });
 
 export const createInitialGameState = (playerRace: Race = 'HUMAN', enemyRace?: Race): GameState => {
-  const resolvedEnemyRace = enemyRace ?? pickEnemyRace(playerRace, Math.random());
+  const resolvedEnemyRace = enemyRace ?? pickEnemyRace(playerRace, 0);
   return {
     phase: 'DEPLOYMENT',
     playerRace,

@@ -1,5 +1,5 @@
 import { GAME_CONFIG } from '../src/engine/config/gameConfig';
-import { GameScreen } from '../src/app/ui/screens/GameScreen';
+import { actorStats } from '../src/app/ui/screens/game/gameText';
 import { createBuilding, getBuildingBlueprint } from '../src/engine/game/buildingCatalog';
 import { spawnEnemyUnits } from '../src/engine/game/enemySpawner';
 import { isPlayerDeployableCell } from '../src/engine/game/grid';
@@ -361,7 +361,7 @@ runTest('archer tower upgrade increases damage and max hp', () => {
   const tower = upgraded.buildings.find(building => building.type === 'ARCHER_TOWER' && building.team === 'PLAYER');
   assertOk(!!tower, 'Archer Tower should still exist after upgrading.');
   assertEqual(tower?.tier ?? 0, 2, 'Archer Tower should level up to tier 2.');
-  assertEqual(tower?.maxHp ?? 0, 200, 'Archer Tower max HP should scale with tier.');
+  assertEqual(tower?.maxHp ?? 0, 84, 'Archer Tower max HP should scale with tier.');
 });
 
 runTest('tier-2 archer tower hits an additional target and doubles damage', () => {
@@ -497,7 +497,7 @@ runTest('combat unit tooltip exposes live hp, bleed, and other combat stats', ()
     roundDamageBonusPct: 0.15,
     roundKillBlows: 1,
   };
-  const text = (GameScreen.prototype as any).getCellTooltipText.call({}, { ...state, phase: 'BATTLE', units: [knight] }, { x: 10, y: 10 }) as string | null;
+  const text = actorStats(knight);
 
   assertOk(!!text, 'Combat hover should show a tooltip for highlighted units.');
   assertOk(text?.includes('HP 37/48'), 'Combat tooltip should show the unit\'s remaining HP.');

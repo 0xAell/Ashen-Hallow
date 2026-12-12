@@ -1,11 +1,7 @@
-import type { Team, UnitType } from './primitives';
+import type { BuildingType, Team, UnitType } from './primitives';
 
 export type SfxEventKind =
-  | 'KNIGHT_HIT_KNIGHT'
-  | 'KNIGHT_HIT_ARCHER'
-  | 'KNIGHT_HIT_MAGE'
-  | 'GOBLIN_SPAWN'
-  | 'VICTORY';
+  'KNIGHT_HIT_KNIGHT' | 'KNIGHT_HIT_ARCHER' | 'KNIGHT_HIT_MAGE' | 'GOBLIN_SPAWN' | 'VICTORY';
 
 export interface SfxEvent {
   kind: SfxEventKind;
@@ -42,4 +38,13 @@ export interface RoundSummary {
 export interface MatchResult {
   winner: Team | 'DRAW';
   reason: 'HP';
+}
+
+export interface AttackIntent {
+  attackerId: number;
+  attackerKind: 'UNIT' | 'BUILDING';
+  defenderId: number;
+  defenderKind: 'UNIT' | 'BUILDING';
+  damage: number;
+  credit?: { piece: BuildingType | UnitType; team: Team; damage: number; kill: boolean };
 }

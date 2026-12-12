@@ -29,7 +29,7 @@ export const getZoneForRow = (
 };
 
 export const isInBounds = (grid: GridState, coord: CellCoord): boolean =>
-  coord.x >= 0 && coord.x < grid.cols && coord.y >= 0 && coord.y < grid.rows;
+  Number.isInteger(coord.x) && Number.isInteger(coord.y) && coord.x >= 0 && coord.x < grid.cols && coord.y >= 0 && coord.y < grid.rows;
 
 export const getCellZone = (grid: GridState, coord: CellCoord): CellZone | null => {
   if (!isInBounds(grid, coord)) return null;

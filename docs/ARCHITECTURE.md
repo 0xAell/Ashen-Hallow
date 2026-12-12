@@ -1,130 +1,34 @@
-# Ashen-Hallow Architecture
+# Ashen Hallow architecture
 
-Ashen-Hallow is a browser-based TypeScript autobattler. v0.0.10 keeps the v0.0.07 production module spine and recent movement/input polish stable while tightening oil-field movement timing so terrain slows are applied predictably.
+The TypeScript engine owns the rules. The browser supplies inputs, elapsed time and optional storage. The same engine runs campaign tests in Node with no canvas or audio APIs.
 
-## Architecture goals
+## Campaign lifecycle
 
-- preserve deterministic combat and seeded AI behavior
-- keep browser/UI code separate from pure engine code
-- keep large systems behind stable facades while internals become smaller modules
-- make future mechanics easier to add without touching state, rendering, AI, and tooltip code at once
-- enforce modularity with automated architecture-contract checks
+1. `src/engine/game/vigil.ts` builds a 35 × 20 field, places both starting armies and calls `spawnEnemyUnits` once. The displayed enemy army is the one that fights. Daily and shared challenges specify the seed before scouting.
+2. `orders.ts` validates the full footprint of a purchase or move. The reducer charges for the unlock and deployment together. The screen keeps previous immutable states for undo. Buildings are fixed and occupy no troop slot.
+3. `battle` constructs the combatants from deployments. `oaths.ts` adds round bonuses without modifying the underlying veterans. `Recording.advance` drives one 120 ms tick. Speed controls change the number of ticks per display frame.
+4. `resolve` consumes the completed round once. It applies the minimum victory damage and eclipse, checks for defeat before healing, then prepares income, enemy scouting and any oath choices. `swear` commits one offered boon. The next round can start after the draft.
 
-## Runtime layers
+## Combat
 
-### `src/engine/domain`
+- `engine/domain` contains the shared data contracts. `engine/catalog` holds unit stats, building rules and ability descriptions.
+- `engine/ai/enemy/enemySpawner.ts` spends the enemy budget, evaluates counters and places valid formations using the seeded generator.
+- `game/simulateBattle.ts` stages the tick. `battle/simulationSupport.ts` provides footprint checks, targeting, movement and status helpers. `battle/damage.ts` resolves simultaneous strikes, armor, XP, bleeding and hit credit. `battle/aftermath.ts` handles chained deaths, blinks and summon placement before move reservations commit.
+- `game/chronicle.ts` totals direct hits after mitigation, capped at remaining health. Bleed and death explosions do not count as direct strikes. `game/recording.ts` holds just the current battle. Replaying consumes recorded frames without touching the campaign or win record.
+- The older `createInitialGameState` and reducer actions remain usable by the low-level scenarios and simulation utilities. Use `muster` for player-facing campaigns.
 
-Pure type modules:
+## Browser
 
-- `primitives.ts` — teams, races, cells, unit/building identifiers
-- `entities.ts` — unit, building, deployment, and blueprint shapes
-- `events.ts` — SFX, UI messages, battle and round summaries
-- `state.ts` — full `GameState`
+`app/ui/App.ts` owns the current screen. `GameScreen.ts` coordinates the clock, dialogs, sound, undo and camera. The HUD, shop, battle report, history and reference text live under `app/ui/screens/game`. `app/ui/save.ts` persists one versioned planning checkpoint and local statistics. The grid is reconstructed on resume. A missing or unreadable save leaves New game available.
 
-`src/engine/game/types.ts` remains as a compatibility facade so older imports keep working.
+`presentation/input` distinguishes deployment, drag, inspection and panning. `CanvasViewport` maps tile and screen coordinates and can track an active fight. `CanvasRenderer` draws the arena and formations using the atlas bounds in `renderTheme`. `Effects` interpolates movement and renders hits, deaths and skill cues. The renderer reads the battle state without writing to it.
 
-### `src/engine/catalog`
+`app/audio/AudioService.ts` manages the music and effects with an opt-in sound preference. `assets.ts` resolves the same resources for the hosted site and embedded edition. `scripts/packageGame.mjs` uses Vite to build a single HTML file and writes a checksum.
 
-Catalog-backed game content:
+## Verification
 
-- `units.ts` — unit blueprints, movement/stat helpers, unit factory
-- `buildings.ts` — building blueprints, upgrade scaling, building factory
+`npm test` covers the production build, gameplay fixtures, seeded campaigns and architecture contracts. `npm run test:balance` checks position, HP, economy, identity and termination invariants over many more seeds. The automated recruiter uses a single strategy. Its win rates help flag changes between builds.
 
-`src/engine/game/unitCatalog.ts` and `buildingCatalog.ts` re-export these modules as stable public entry points.
+`scripts/testBrowser.mjs` runs complete campaigns in a clean browser context. Set `GAME_URL` to point at an existing site or the offline file. Set `WEBKIT=1` to use touch emulation, or `CAPTURE=1` on Chromium to refresh README screenshots.
 
-### `src/engine/game`
-
-Game orchestration and compatibility surface:
-
-- `reducer.ts` — action handling and high-level state transitions
-- `reducerHelpers.ts` — placement rules, battle lifecycle helpers, building spawns, round summaries, XP application
-- `simulateBattle.ts` — public battle-step orchestration
-- `grid.ts`, `initialState.ts`, `races.ts`, `upgrades.ts`, `xp.ts` — focused rule helpers
-
-The reducer is now a clearer orchestration layer instead of owning every helper directly.
-
-### `src/engine/battle`
-
-Battle support utilities extracted from the old monolith:
-
-- `simulationSupport.ts` — geometry, targeting helpers, HP/damage bonuses, center-aware movement helpers, spawn helpers, and battle intent types
-
-The public `stepBattle(...)` API is unchanged and remains covered by gameplay regression scenarios.
-
-### `src/engine/ai`
-
-Enemy AI now has a dedicated module path:
-
-- `ai/enemy/enemySpawner.ts` — seeded enemy economy, unlock, placement, building, and mirror-avoidance planning
-
-`game/enemySpawner.ts` is a compatibility facade.
-
-### `src/presentation/rendering`
-
-Canvas rendering is split into state/control and drawing concerns:
-
-- `CanvasRenderer.ts` — render facade and drawing pipeline
-- `CanvasViewport.ts` — resize, pan, zoom, layout, and canvas/cell coordinate conversion
-- `renderTheme.ts` — battlefield colors and render constants
-
-### `src/presentation/input`
-
-Input is separated from game interaction mapping:
-
-- `CanvasInput.ts` — DOM pointer/wheel listener lifecycle, mouse/touch pan gestures, tap placement, and long-press tooltip handling
-- `GameCanvasInteractor.ts` — cell-click-to-game-action mapping
-- `inputTypes.ts` — input-facing interfaces
-
-### `src/app/audio`
-
-Audio is now behind a service module:
-
-- `AudioService.ts` — sound preference, music playback, SFX buffering, and service facade
-- `app/ui/audio.ts` — compatibility wrapper for current screens
-
-### `src/app/ui`
-
-The current DOM UI remains intentionally lightweight and dependency-free:
-
-- `GameScreen.ts` — screen composition, HUD, overlays, debug monitor, and store/loop wiring
-- `screens/game/gameText.ts` — tooltip/stat copy and formatting helpers
-- `atoms` — button and tooltip primitives
-
-v0.0.10 keeps the debug monitor collapsed by default for a cleaner player-facing screen while retaining expand-on-demand diagnostics for QA, and keeps combat movement timing covered by deterministic regression scenarios.
-
-## Public compatibility facades
-
-These imports are intentionally preserved:
-
-- `src/engine/game/types.ts`
-- `src/engine/game/unitCatalog.ts`
-- `src/engine/game/buildingCatalog.ts`
-- `src/engine/game/enemySpawner.ts`
-- `src/engine/game/simulateBattle.ts`
-- `src/app/ui/audio.ts`
-
-This lets tests, scripts, and UI code migrate gradually without a risky full import rewrite in one release.
-
-## Verification gates
-
-The release test command is:
-
-```bash
-npm test
-```
-
-It runs:
-
-1. TypeScript and Vite production build
-2. deterministic gameplay regression scenarios
-3. architecture contracts in `scripts/testArchitectureContracts.mjs`
-
-The architecture contract checks required module paths, compatibility facades, and line budgets for former god files.
-
-## Next architecture steps
-
-- split `GameScreen.ts` into panel/overlay view components
-- split `CanvasRenderer.ts` drawing into render layers
-- move ability descriptions toward shared data used by simulation, UI, AI, and VFX
-- introduce small tests for pure selectors, placement rules, viewport math, and AI planning fixtures
-- keep compatibility facades until all callers are migrated cleanly
+GitHub Pages serves `dist` from the workflow on `main`. Multiplayer and account-backed persistence remain exploratory in the [networking proposal](SPACETIMEDB_INTEGRATION.md).

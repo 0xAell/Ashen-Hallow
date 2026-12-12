@@ -14,7 +14,7 @@ export const XP_REWARD: Record<UnitType, number> = {
 
 export const XP_BASE_REQUIREMENT: Record<UnitType, number> = {
   KNIGHT: 1,
-  GOBLIN: 1,
+  GOBLIN: 4,
   BLOOD_GOBLIN: 1,
   ARCHER: 2,
   SNIPER: 5,

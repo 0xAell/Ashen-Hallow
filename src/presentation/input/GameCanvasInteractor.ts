@@ -1,24 +1,14 @@
-import type { GameAction } from '../../engine/game/actions';
-import { getUnitAt } from '../../engine/game/grid';
-import type { CellCoord, GameState } from '../../engine/game/types';
+import type { GameState, CellCoord } from '../../engine/game/types';
+import { getBuildingAt, getUnitAt } from '../../engine/game/grid';
+import type { CanvasInputOptions } from './inputTypes';
 
-export const dispatchCellAction = (params: {
-  state: GameState;
-  cell: CellCoord;
-  dispatch: (action: GameAction) => void;
-}): void => {
-  const { state, cell, dispatch } = params;
-  const unit = getUnitAt(state.units, cell);
-  if (unit && unit.team === 'PLAYER') {
-    const canSelect = (state.phase === 'DEPLOYMENT' || state.phase === 'INTERMISSION') && !state.matchResult;
-    if (canSelect) {
-      dispatch({ type: 'SELECT_PLACED_UNIT', unitId: unit.id });
-    }
-    return;
-  }
-  if (state.selectedPlacementKind === 'BUILDING') {
-    dispatch({ type: 'PLACE_BUILDING', cell });
-    return;
-  }
-  dispatch({ type: 'PLACE_UNIT', cell });
-};
+export function pieceAt(s: GameState, cell: CellCoord | null) {
+  if (!cell) return null;
+  return getUnitAt(s.units, cell) ?? getBuildingAt(s.buildings, cell) ?? null;
+}
+export function canvasPoint(opts: CanvasInputOptions, event: MouseEvent) {
+  const bounds = opts.canvas.getBoundingClientRect();
+  const x = event.clientX - bounds.left,
+    y = event.clientY - bounds.top;
+  return { x, y, cell: opts.viewport.canvasToCell(opts.state().grid, x, y) };
+}

@@ -1,4 +1,24 @@
-# Ashen-Hallow Roadmap
+# Ashen Hallow roadmap
+
+## v0.1.0 · The first vigil
+
+[Release notes](releases/v0.1.0.md) · [Architecture](ARCHITECTURE.md)
+
+- Playable Human and Orc campaigns with three difficulty settings, scouting, persistent armies, local saves and nine oaths.
+- Illustrated battlefield, character portraits, moving miniatures, contextual attack and buff cues, replay controls and battle reports.
+- Daily challenges, shareable seeds and a standalone download.
+- Separate damage and death resolution, declarative ability descriptions, browser tests and seeded full-campaign checks.
+
+## Next playtests
+
+- Compare game lengths and draw rates across factions with human players. Orc campaigns ran longer than Human ones in the automated recruiter tests.
+- Check the smallest supported touch targets on physical phones, including long-press inspection and ambush deployment.
+- Test late-game crowd readability with several summon-heavy armies and tune the camera using the same seeds.
+- Explore additional deployment choices and field layouts once the current campaign rules have player feedback.
+
+Online persistence and multiplayer remain longer-term research. The [SpacetimeDB proposal](SPACETIMEDB_INTEGRATION.md) describes one possible path.
+
+## Earlier releases
 
 ## v0.0.10 - Oil-field movement timing polish
 
@@ -70,48 +90,3 @@ Delivered in this phase:
 - contributor and security documentation
 - GitHub issue templates and PR template
 - roadmap for simulation, UI, rendering, AI, and networking evolution
-
-## Near-term roadmap
-
-### 1. UI composition
-
-- split `GameScreen.ts` into focused HUD, palette, upgrade, round-result, debug, toast, and canvas-host modules
-- keep CSS class names stable during extraction to avoid visual regressions
-- add pure selector tests for panel view models
-
-### 2. Battle system modules
-
-- split the current support module into targeting, movement, damage resolution, death effects, status effects, and spawn modules
-- preserve `stepBattle(...)` as the public facade until all callers are migrated
-- add fixtures for each special ability and deterministic tick ordering
-
-### 3. Data-driven abilities
-
-- move player-facing ability descriptions into a shared ability catalog
-- define trigger/effect metadata in one place
-- reduce duplicated logic between tooltips, visuals, AI heuristics, and simulation
-
-### 4. Rendering layers
-
-- split `CanvasRenderer.ts` into explicit grid, placement preview, building, effect, unit, and result layers
-- keep Canvas stable short-term while ability VFX mature
-- evaluate a future WebGL/PixiJS path only when unit count and effect density justify it
-
-### 5. AI planning
-
-- expose AI tuning through config data
-- separate drafting, economy, positioning, and combat heuristics
-- add deterministic seed fixtures for planner decisions
-- add difficulty presets without hardcoding behavior everywhere
-
-### 6. Production readiness
-
-- keep architecture-contract checks in CI
-- add release notes and semantic tagging discipline
-- strengthen browser hardening over time
-- evaluate SpacetimeDB as the multiplayer/persistence backend path documented in [`SPACETIMEDB_INTEGRATION.md`](SPACETIMEDB_INTEGRATION.md)
-- explore future authoritative networking architecture without compromising deterministic local sim
-
-## Longer-term target
-
-A modern, extensible autobattler stack with modular simulation systems, data-driven content definitions, cleaner UI composition, scalable rendering, and stronger multiplayer-ready deterministic foundations.

@@ -1,51 +1,19 @@
 import type { Screen } from './Screen';
-import type { Race } from '../../engine/game/types';
 import { GameScreen } from './screens/GameScreen';
 import { MainMenu } from './screens/MainMenu';
-import { ShowcaseScreen } from './screens/ShowcaseScreen';
+import type { Vigil } from '../../engine/game/vigil';
 
 export class App {
-  private readonly root: HTMLElement;
+  private root: HTMLElement;
   private current: Screen | null = null;
-
   constructor(root: HTMLElement) {
     this.root = root;
   }
-
-  public start(): void {
-    this.showMenu();
-  }
-
-  private setScreen(screen: Screen): void {
+  private mount(create: () => Screen) {
     this.current?.destroy();
-    this.root.innerHTML = '';
-    this.current = screen;
-    this.root.appendChild(screen.getElement());
+    this.current = create();
+    this.root.replaceChildren(this.current.getElement());
   }
-
-  private showMenu(): void {
-    this.setScreen(
-      new MainMenu({
-        onStartRace: race => this.showGame(race),
-        onShowcase: () => this.showShowcase(),
-      })
-    );
-  }
-
-  private showGame(race: Race): void {
-    this.setScreen(
-      new GameScreen({
-        race,
-        onExit: () => this.showMenu(),
-      })
-    );
-  }
-
-  private showShowcase(): void {
-    this.setScreen(
-      new ShowcaseScreen({
-        onExit: () => this.showMenu(),
-      })
-    );
-  }
+  public start = () => this.mount(() => new MainMenu(this.play));
+  private play = (run: Vigil, demo = false) => this.mount(() => new GameScreen(run, this.start, this.play, demo));
 }

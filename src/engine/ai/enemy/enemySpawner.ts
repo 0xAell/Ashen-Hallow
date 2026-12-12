@@ -46,6 +46,7 @@ export const spawnEnemyUnits = (params: {
   enemyPlacementSlots: number;
   enemyNextPlacementSlotCost: number;
   enemyRace: 'HUMAN' | 'ORC';
+  tactical?: boolean;
 }): {
   enemyUnits: UnitState[];
   enemyDeployments: DeploymentUnit[];
@@ -225,6 +226,8 @@ export const spawnEnemyUnits = (params: {
       for (let x = 0; x <= maxX; x++) {
         const anchor = { x, y };
         if (!isBuildingAnchorValid(buildingType, anchor, occupiedKeys)) continue;
+        if (params.tactical && (params.grid.cells[y][x].zone !== 'ENEMY' ||
+          (buildingType === 'GOLD_MINE' ? y > 2 : y < 3))) continue;
         anchors.push(anchor);
       }
     }
@@ -285,9 +288,13 @@ export const spawnEnemyUnits = (params: {
         const nextTier = tier + 1;
         xp = addXp(Math.max(0, xp - requiredXp), 0, deployment.type, nextTier);
         tier = nextTier;
-        deployment.tier = tier;
-        deployment.xp = xp;
-        deployment.lastUpgradeTurn = params.turn;
+        const squad = deployment.squadId === undefined ? [deployment] :
+          enemyDeployments.filter(d => d.squadId === deployment.squadId);
+        for (const member of squad) {
+          member.tier = tier;
+          member.xp = xp;
+          member.lastUpgradeTurn = params.turn;
+        }
       }
     }
   };
@@ -317,7 +324,7 @@ export const spawnEnemyUnits = (params: {
   const affordableBuildingTypes = (): BuildingType[] =>
     enemyBuildingTypes.filter(buildingType => {
       const blueprint = getBuildingBlueprint(buildingType);
-      const maxCount = blueprint.maxCount ?? Number.POSITIVE_INFINITY;
+      const maxCount = blueprint.maxCount ?? 1;
       if ((buildingCounts.get(buildingType) ?? 0) >= maxCount) return false;
       if (blueprint.placementCost > availableGold) return false;
       const goldAfterBuild = availableGold - blueprint.placementCost;
@@ -335,7 +342,9 @@ export const spawnEnemyUnits = (params: {
     return getBuildingBlueprint(a).placementCost - getBuildingBlueprint(b).placementCost;
   });
 
-  let buildingPlacementsRemaining = nextBuildings.some(building => building.team === 'ENEMY') ? 0 : 1;
+  let buildingPlacementsRemaining = params.tactical
+    ? Number(params.turn >= 2 && (params.turn === 2 || params.turn % 3 === 1))
+    : Number(!nextBuildings.some(building => building.team === 'ENEMY'));
   while (buildingPlacementsRemaining > 0) {
     const affordable = affordableBuildingTypes();
     if (affordable.length === 0) break;
@@ -369,7 +378,7 @@ export const spawnEnemyUnits = (params: {
 
   let mostCommon: UnitType = allTypes[0] ?? 'KNIGHT';
   let mostCommonCount = -1;
-  for (const type of allTypes) {
+  for (const type of Object.keys(playerCounts) as UnitType[]) {
     const count = playerCounts[type];
     if (count > mostCommonCount) {
       mostCommon = type;
@@ -378,6 +387,11 @@ export const spawnEnemyUnits = (params: {
     if (count > 0) {
       const counter = getCounterUnitType(type);
       weights[counter] += count * 0.35;
+      if (params.enemyRace === 'ORC') {
+        weights.GOLEM += (type === 'MAGE' ? 0.7 : 0.1) * count;
+        weights.BLOOD_MAGE += (type === 'KNIGHT' ? 0.6 : 0.14) * count;
+        weights.HOBGOBLIN += (type === 'ARCHER' ? 0.7 : 0.1) * count;
+      }
       if (type === 'GOBLIN') {
         weights.MAGE += count * goblinMageCounterWeight;
       }
@@ -434,7 +448,8 @@ export const spawnEnemyUnits = (params: {
           ? ['mid', 'back', 'front']
           : ['back', 'mid', 'front'];
     for (const band of preferences) {
-      const index = anchors.findIndex(cell => rowBand(cell.y) === band);
+      const index = anchors.findIndex(cell => rowBand(cell.y) === band &&
+        (!params.tactical || Math.abs(cell.x - params.grid.cols / 2) < 11 || params.turn % 3 === 0));
       if (index >= 0) return anchors[index];
     }
     return anchors[0] ?? null;

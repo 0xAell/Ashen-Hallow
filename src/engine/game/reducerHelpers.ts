@@ -1,3 +1,4 @@
+import { maxBuildingTier } from './buildingCatalog';
 import { GAME_CONFIG } from '../config/gameConfig';
 import { getCellZone, isEnemyFlankCell, isPlayerDeployableCell, isPlayerFlankCell } from './grid';
 import type { BattleResult, BuildingType, CellCoord, DeploymentUnit, GameState, RoundSummary, RoundUnitSummary, SfxEvent, Team, UnitState, UnitType } from './types';
@@ -5,7 +6,6 @@ import { spawnEnemyUnits } from './enemySpawner';
 import { countAliveByTeam } from './simulateBattle';
 import {
   getBuildingAttackStats,
-  getBuildingBlueprint,
   getBuildingFootprint,
   getBuildingFootprintCells,
   getBuildingStats,
@@ -105,33 +105,11 @@ export const getBuildingPlacementIssue = (
   buildingType: BuildingType,
   anchor: { x: number; y: number }
 ): string | null => {
-  const blueprint = getBuildingBlueprint(buildingType);
-  const footprint = getBuildingFootprint(buildingType);
-  const sizeLabel = `${footprint.width}x${footprint.height}`;
-  const flankCols = GAME_CONFIG.flankColsPerSide;
-  const flankUnlockTurn = GAME_CONFIG.flankUnlockTurn;
-  const flankDescriptor = `${flankCols}-column flank lanes on each edge`;
+  const { width, height } = getBuildingFootprint(buildingType);
   for (const cell of getBuildingFootprintCells(buildingType, anchor)) {
-    const zone = getCellZone(state.grid, cell);
-    const canDeploy = isPlayerDeployableCell(state.grid, cell, state.turn, flankCols, flankUnlockTurn);
-    if (!canDeploy) {
-      if (zone === 'PLAYER' && isPlayerFlankCell(state.grid, cell, flankCols)) {
-        return `${blueprint.name} needs a clear ${sizeLabel} space in the Player zone (player flank lanes are enemy-only).`;
-      }
-      if (zone === 'ENEMY' && isEnemyFlankCell(state.grid, cell, flankCols)) {
-        return `${blueprint.name} needs a clear ${sizeLabel} space. Enemy flank lanes unlock on turn ${flankUnlockTurn}.`;
-      }
-      if (zone === 'ENEMY') {
-        return `${blueprint.name} needs a clear ${sizeLabel} space in the Player zone or enemy flank lanes.`;
-      }
-      if (zone === 'NEUTRAL') {
-        return `${blueprint.name} needs a clear ${sizeLabel} space in the Player zone or enemy flank lanes.`;
-      }
-      return `${blueprint.name} needs a clear ${sizeLabel} space in the Player zone or ${flankDescriptor} on turn ${flankUnlockTurn} and later.`;
-    }
-    if (isAnyDeploymentOccupied(state, cell)) {
-      return 'That space is already occupied.';
-    }
+    if (getCellZone(state.grid, cell) !== 'PLAYER' || isPlayerFlankCell(state.grid, cell, GAME_CONFIG.flankColsPerSide))
+      return `Buildings need a clear ${width} × ${height} space inside the blue ranks.`;
+    if (isAnyDeploymentOccupied(state, cell)) return 'That space is already occupied.';
   }
   return null;
 };
@@ -264,7 +242,7 @@ export const spawnBuildingUnits = (params: {
   };
 };
 
-const deploymentsToPlayerUnitsForBattle = (state: GameState): UnitState[] =>
+export const deploymentsToPlayerUnitsForBattle = (state: GameState): UnitState[] =>
   state.deployments.map(d =>
     createUnit({
       id: d.id,
@@ -284,17 +262,23 @@ const deploymentsToPlayerUnitsForDisplay = (deployments: readonly DeploymentUnit
 const deploymentsToEnemyUnitsForDisplay = (deployments: readonly DeploymentUnit[]): UnitState[] =>
   deployments.map(d => createUnit({ id: d.id, team: 'ENEMY', type: d.type, x: d.x, y: d.y, xp: d.xp, tier: d.tier }));
 
-export const applyXpToDeployments = (deployments: readonly DeploymentUnit[], xpGains: ReadonlyMap<number, number>): DeploymentUnit[] =>
-  deployments.map(d => {
-    const gain = xpGains.get(d.id) ?? 0;
+export const applyXpToDeployments = (deployments: readonly DeploymentUnit[], xpGains: ReadonlyMap<number, number>): DeploymentUnit[] => {
+  const shared = new Map<number, number>();
+  for (const d of deployments) {
+    if (d.type !== 'GOBLIN' || d.squadId === undefined) continue;
+    shared.set(d.squadId, (shared.get(d.squadId) ?? 0) + (xpGains.get(d.id) ?? 0));
+  }
+  return deployments.map(d => {
+    const gain = (d.squadId === undefined ? xpGains.get(d.id) : shared.get(d.squadId)) ?? 0;
     const tier = d.tier ?? 1;
     const currentXp = d.xp ?? 0;
     const nextXp = addXp(currentXp, gain, d.type, tier);
     if (nextXp === currentXp) return d;
     return { ...d, xp: nextXp, tier };
   });
+};
 
-const prepareBuildingsForBattle = (buildings: readonly GameState['buildings'][number][]): GameState['buildings'][number][] =>
+export const prepareBuildingsForBattle = (buildings: readonly GameState['buildings'][number][]): GameState['buildings'][number][] =>
   buildings.map(building => {
     const spawnInfo = getBuildingSpawnInfo(building.type, building.tier);
     const attackStats = getBuildingAttackStats(building.type, building.tier ?? 1);
@@ -307,7 +291,7 @@ const prepareBuildingsForBattle = (buildings: readonly GameState['buildings'][nu
     };
   });
 
-export const canModifyDeployments = (state: GameState): boolean => state.phase === 'DEPLOYMENT' || state.phase === 'INTERMISSION';
+export const canModifyDeployments = (state: GameState): boolean => !state.matchResult && (state.phase === 'DEPLOYMENT' || state.phase === 'INTERMISSION');
 
 const skipBattleWithoutUnits = (state: GameState): GameState => {
   const {
@@ -457,14 +441,14 @@ export const getUnitUpgradeCost = (unitType: UnitType): number => getUnitBluepri
 
 const getHpDamageByTeam = (units: readonly UnitState[], team: Team): number =>
   units.reduce((sum, unit) => {
-    if (unit.team !== team || unit.hp <= 0) return sum;
+    if (unit.team !== team || unit.hp <= 0 || unit.isMirrorImage) return sum;
     return sum + getUnitHpDamageWeight(unit.type);
   }, 0);
 
 const summarizeSurvivors = (units: readonly UnitState[], team: Team): RoundUnitSummary[] => {
   const summaries = new Map<string, { type: UnitType; tier: number; count: number; damagePerUnit: number; totalDamage: number }>();
   for (const unit of units) {
-    if (unit.team !== team || unit.hp <= 0) continue;
+    if (unit.team !== team || unit.hp <= 0 || unit.isMirrorImage) continue;
     const damagePerUnit = getUnitHpDamageWeight(unit.type);
     const key = `${unit.type}|${unit.tier}`;
     const entry = summaries.get(key);
@@ -534,7 +518,7 @@ export const endBattle = (state: GameState, params: { units: readonly UnitState[
     ...deploymentsToPlayerUnitsForDisplay(state.deployments),
     ...deploymentsToEnemyUnitsForDisplay(state.enemyDeployments),
   ];
-  const buildingsReady = state.buildings.map(building => ({ ...building, upgradeReady: true }));
+  const buildingsReady = state.buildings.map(building => ({ ...building, upgradeReady: building.tier < maxBuildingTier(building.type) }));
 
   if (matchOver) {
     const winner = enemyHp <= 0 && playerHp <= 0 ? 'DRAW' : enemyHp <= 0 ? 'PLAYER' : 'ENEMY';

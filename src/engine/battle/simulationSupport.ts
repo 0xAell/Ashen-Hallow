@@ -14,7 +14,7 @@ export const manhattan = (a: { x: number; y: number }, b: { x: number; y: number
   Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 
 const BUILDING_HITBOX_PADDING = 0.35;
-const OIL_FLASK_RADIUS = 10;
+export const OIL_FLASK_RADIUS = 4;
 const OIL_FLASK_SLOW_MULTIPLIER = 0.4;
 
 export const keyOf = (x: number, y: number): string => `${x},${y}`;
@@ -33,13 +33,7 @@ export const findNeutralCenterY = (grid: GridState): number | null => {
   return Math.floor((minY + maxY) / 2);
 };
 
-export interface AttackIntent {
-  attackerId: number;
-  attackerKind: 'UNIT' | 'BUILDING';
-  defenderId: number;
-  defenderKind: 'UNIT' | 'BUILDING';
-  damage: number;
-}
+export type { AttackIntent } from '../domain/events';
 
 export interface MoveIntent {
   unitId: number;
@@ -66,7 +60,7 @@ export const getUnitAttackDamage = (unit: UnitState, allies: readonly UnitState[
       const samePack = isGoblinPackUnitType(unit.type) && isGoblinPackUnitType(ally.type);
       return (samePack || ally.type === unit.type) && chebyshev(unitCenter, getUnitCenter(ally)) <= bonusRadius;
     }).length;
-    allyDamageMultiplier += nearbyAllies * bonusPerUnit;
+    allyDamageMultiplier += Math.min(10, nearbyAllies) * bonusPerUnit;
   }
 
   return baseDamage * allyDamageMultiplier * (1 + (unit.roundDamageBonusPct ?? 0));
@@ -89,17 +83,20 @@ export const getUnitMaxHpMultiplier = (unit: UnitState, allies: readonly UnitSta
 };
 
 export const applyUnitHpBonuses = (units: readonly UnitState[]): UnitState[] => {
+  const bySide = { PLAYER: units.filter(u => u.team === 'PLAYER'), ENEMY: units.filter(u => u.team === 'ENEMY') };
   return units.map(unit => {
-    const allies = units.filter(other => other.team === unit.team);
+    const allies = bySide[unit.team];
     const baseMaxHp = getUnitStats(unit.type, unit.tier).maxHp * (unit.statMultiplier ?? 1);
     const targetMaxHp = baseMaxHp * getUnitMaxHpMultiplier(unit, allies);
+    // Losing a nearby ally can remove borrowed health. A zero-HP actor must
+    // leave the board immediately and cannot move or swing again.
     const hpDelta = targetMaxHp - unit.maxHp;
     return {
       ...unit,
       maxHp: targetMaxHp,
       hp: Math.min(targetMaxHp, Math.max(0, unit.hp + hpDelta)),
     };
-  });
+  }).filter(unit => unit.hp > 0);
 };
 
 export const isUnitWithinAttackRange = (attacker: UnitState, target: UnitState): boolean => {

@@ -1,6 +1,7 @@
+import { asset } from '../../assets';
 import type { SfxEventKind } from '../../engine/game/types';
 
-const AUDIO_BASE_PATH = './audio/';
+
 const THEME_VOLUME = 0.3;
 const THEME_DUCK_SCALE = 0.6;
 const THEME_DUCK_MS = 420;
@@ -50,7 +51,7 @@ const sfxBuffers = new Map<string, AudioBuffer>();
 const sfxBufferLoads = new Map<string, Promise<AudioBuffer>>();
 
 export const getAudioUrl = (relativePath: string): string =>
-  new URL(`${AUDIO_BASE_PATH}${relativePath}`, window.location.href).toString();
+  asset('audio/'+relativePath);
 
 const getSfxContext = (): AudioContext | null => {
   if (sfxContext) return sfxContext;
@@ -236,6 +237,7 @@ export const setMatchActive = (active: boolean): void => {
   syncThemePlayback();
   if (active && soundEnabled) {
     resumeSfxContext();
+    preloadSfxBuffers();
   }
 };
 

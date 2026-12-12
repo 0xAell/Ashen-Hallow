@@ -1,22 +1,19 @@
 import type { BuildingState, GridState, Team, UnitState } from './types';
 import {
-  getPlacementOffsets,
   getUnitBlueprint,
   getUnitCenter,
   getUnitFootprint,
   getUnitFootprintCells,
   getUnitMoveCooldownMs,
-  isGoblinPackUnitType,
-  isHumanUnitType,
 } from './unitCatalog';
-import { getBuildingAttackStats, getBuildingCenter, getBuildingFootprint, getKnightDamageReductionPctForTier } from './buildingCatalog';
-import { addXp, XP_REWARD } from './xp';
+import { getBuildingAttackStats, getBuildingCenter, getBuildingFootprint } from './buildingCatalog';
+import { resolveDamage } from '../battle/damage';
+import { aftermath } from '../battle/aftermath';
 
 import {
   applyUnitHpBonuses,
   canOccupyAnchor,
   chebyshev,
-  findNearestOpenSpawnAnchor,
   findNeutralCenterY,
   getMoveSlowMultiplier,
   getMoveStepToward,
@@ -27,7 +24,6 @@ import {
   keyOf,
   manhattan,
   pickNearestTarget,
-  spawnUnitNearOrigin,
   zoneOf,
   type AttackIntent,
   type MoveIntent,
@@ -38,9 +34,12 @@ export const stepBattle = (params: {
   units: readonly UnitState[];
   buildings: readonly BuildingState[];
   deltaMs: number;
+  nextUnitId?: number;
 }): {
   units: UnitState[];
   buildings: BuildingState[];
+  strikes: AttackIntent[];
+  nextUnitId: number;
   xpGains: Map<number, number>;
   knightKnightHits: number;
   knightArcherHits: number;
@@ -50,40 +49,44 @@ export const stepBattle = (params: {
   const enemyOilFields = getOilFieldsForTeam(params.units, 'ENEMY');
 
   const alive = applyUnitHpBonuses(
-    params.units.filter(u => u.hp > 0).map(u => {
-      const enemyOil = u.team === 'PLAYER' ? enemyOilFields : playerOilFields;
-      const moveSlowMultiplier = getMoveSlowMultiplier(u, enemyOil);
-      return {
-        ...u,
-        attackCooldownMs: Math.max(0, u.attackCooldownMs - params.deltaMs),
-        moveCooldownMs: Math.max(0, u.moveCooldownMs - params.deltaMs * moveSlowMultiplier),
-        inactiveMsRemaining: Math.max(0, u.inactiveMsRemaining - params.deltaMs),
-        roundHpBonusPct: u.roundHpBonusPct ?? 0,
-        roundDamageBonusPct: u.roundDamageBonusPct ?? 0,
-        roundKillBlows: u.roundKillBlows ?? 0,
-        bleedStacks: u.bleedStacks ?? 0,
-        bloodMageSpawnsCreated: u.bloodMageSpawnsCreated ?? 0,
-        mageBlinkUsed: u.mageBlinkUsed ?? false,
-        isMirrorImage: u.isMirrorImage ?? false,
-        statMultiplier: u.statMultiplier ?? 1,
-        oilFlaskUsed: u.oilFlaskUsed ?? false,
-        oilFlaskX: u.oilFlaskX ?? null,
-        oilFlaskY: u.oilFlaskY ?? null,
-      };
-    })
+    params.units
+      .filter((u) => u.hp > 0)
+      .map((u) => {
+        const enemyOil = u.team === 'PLAYER' ? enemyOilFields : playerOilFields;
+        const moveSlowMultiplier = getMoveSlowMultiplier(u, enemyOil);
+        return {
+          ...u,
+          attackCooldownMs: Math.max(0, u.attackCooldownMs - params.deltaMs),
+          moveCooldownMs: Math.max(0, u.moveCooldownMs - params.deltaMs * moveSlowMultiplier),
+          inactiveMsRemaining: Math.max(0, u.inactiveMsRemaining - params.deltaMs),
+          roundHpBonusPct: u.roundHpBonusPct ?? 0,
+          roundDamageBonusPct: u.roundDamageBonusPct ?? 0,
+          roundKillBlows: u.roundKillBlows ?? 0,
+          bleedStacks: u.bleedStacks ?? 0,
+          bloodMageSpawnsCreated: u.bloodMageSpawnsCreated ?? 0,
+          mageBlinkUsed: u.mageBlinkUsed ?? false,
+          isMirrorImage: u.isMirrorImage ?? false,
+          statMultiplier: u.statMultiplier ?? 1,
+          oilFlaskUsed: u.oilFlaskUsed ?? false,
+          oilFlaskX: u.oilFlaskX ?? null,
+          oilFlaskY: u.oilFlaskY ?? null,
+        };
+      })
   );
 
-  const aliveBuildings = params.buildings.filter(b => b.hp > 0).map(b => ({
-    ...b,
-    attackCooldownMs: Math.max(0, b.attackCooldownMs - params.deltaMs),
-    roundAttackSpeedBonusPct: b.roundAttackSpeedBonusPct ?? 0,
-    roundSpawnRateBonusPct: b.roundSpawnRateBonusPct ?? 0,
-  }));
+  const aliveBuildings = params.buildings
+    .filter((b) => b.hp > 0)
+    .map((b) => ({
+      ...b,
+      attackCooldownMs: Math.max(0, b.attackCooldownMs - params.deltaMs),
+      roundAttackSpeedBonusPct: b.roundAttackSpeedBonusPct ?? 0,
+      roundSpawnRateBonusPct: b.roundSpawnRateBonusPct ?? 0,
+    }));
 
-  const playerUnits = alive.filter(u => u.team === 'PLAYER');
-  const enemyUnits = alive.filter(u => u.team === 'ENEMY');
-  const playerBuildings = aliveBuildings.filter(b => b.team === 'PLAYER');
-  const enemyBuildings = aliveBuildings.filter(b => b.team === 'ENEMY');
+  const playerUnits = alive.filter((u) => !u.inactiveMsRemaining && u.team === 'PLAYER');
+  const enemyUnits = alive.filter((u) => !u.inactiveMsRemaining && u.team === 'ENEMY');
+  const playerBuildings = aliveBuildings.filter((b) => b.team === 'PLAYER');
+  const enemyBuildings = aliveBuildings.filter((b) => b.team === 'ENEMY');
 
   const occupiedByKey = new Map<string, string>();
   for (const unit of alive) {
@@ -109,6 +112,7 @@ export const stepBattle = (params: {
     ENEMY: { PLAYER: 0, NEUTRAL: 0, ENEMY: 0 },
   };
   for (const unit of alive) {
+    if (unit.inactiveMsRemaining) continue;
     const zone = zoneOf(params.grid, unit);
     zoneCounts[unit.team][zone] += 1;
   }
@@ -132,9 +136,17 @@ export const stepBattle = (params: {
     const unitCenter = getUnitCenter(unit);
     const targetCenter = target.center;
     const dist =
-      blueprint.attackDistance === 'CHEBYSHEV' ? chebyshev(unitCenter, targetCenter) : manhattan(unitCenter, targetCenter);
+      blueprint.attackDistance === 'CHEBYSHEV'
+        ? chebyshev(unitCenter, targetCenter)
+        : manhattan(unitCenter, targetCenter);
     const inRange = dist <= blueprint.attackRange;
-    if (unit.type === 'ARCHER' && target.kind === 'UNIT' && inRange && !unit.oilFlaskUsed && !oilFlaskDrops.has(unit.id)) {
+    if (
+      unit.type === 'ARCHER' &&
+      target.kind === 'UNIT' &&
+      inRange &&
+      !unit.oilFlaskUsed &&
+      !oilFlaskDrops.has(unit.id)
+    ) {
       oilFlaskDrops.set(unit.id, { x: target.unit.x, y: target.unit.y });
     }
 
@@ -142,7 +154,7 @@ export const stepBattle = (params: {
 
     if (canAttack) {
       const attackDamage = getUnitAttackDamage(unit, allies);
-      if (blueprint.attacksAllUnitsInRange) {
+      if (blueprint.attacksAllUnitsInRange && target.kind === 'UNIT') {
         for (const otherUnit of enemies) {
           if (!isUnitWithinAttackRange(unit, otherUnit)) continue;
           attacks.push({
@@ -175,10 +187,11 @@ export const stepBattle = (params: {
             });
           }
         } else {
-          const archerExtraTargets = unit.type === 'ARCHER' ? unit.roundKillBlows ?? 0 : 0;
-          const targetsToHit = archerExtraTargets > 0
-            ? getUnitTargetsInAttackRange(unit, enemies).slice(0, 1 + archerExtraTargets)
-            : [target.unit];
+          const archerExtraTargets = unit.type === 'ARCHER' ? (unit.roundKillBlows ?? 0) : 0;
+          const targetsToHit =
+            archerExtraTargets > 0
+              ? getUnitTargetsInAttackRange(unit, enemies).slice(0, 1 + archerExtraTargets)
+              : [target.unit];
           for (const targetUnit of targetsToHit) {
             attacks.push({
               attackerId: unit.id,
@@ -220,7 +233,7 @@ export const stepBattle = (params: {
     if (building.attackCooldownMs > 0) return;
     const buildingCenter = getBuildingCenter(building);
     const targets = enemies
-      .map(enemy => {
+      .map((enemy) => {
         const enemyCenter = getUnitCenter(enemy);
         const dist =
           attackStats.attackDistance === 'CHEBYSHEV'
@@ -228,10 +241,10 @@ export const stepBattle = (params: {
             : manhattan(buildingCenter, enemyCenter);
         return { enemy, dist };
       })
-      .filter(candidate => candidate.dist <= attackStats.attackRange)
+      .filter((candidate) => candidate.dist <= attackStats.attackRange)
       .sort((a, b) => (a.dist === b.dist ? a.enemy.id - b.enemy.id : a.dist - b.dist))
       .slice(0, attackStats.maxTargets)
-      .map(candidate => candidate.enemy);
+      .map((candidate) => candidate.enemy);
     if (targets.length === 0) return;
     for (const target of targets) {
       attacks.push({
@@ -257,341 +270,47 @@ export const stepBattle = (params: {
     considerBuilding(building, enemies);
   }
 
-  const unitsById = new Map<number, UnitState>(alive.map(u => [u.id, u]));
-  let knightKnightHits = 0;
-  let knightArcherHits = 0;
-  let knightMageHits = 0;
-  for (const attack of attacks) {
-    if (attack.defenderKind !== 'UNIT') continue;
-    const attacker = unitsById.get(attack.attackerId);
-    const defender = unitsById.get(attack.defenderId);
-    if (attacker?.type !== 'KNIGHT' || !defender) continue;
-    if (defender.type === 'KNIGHT') knightKnightHits += 1;
-    if (defender.type === 'ARCHER') knightArcherHits += 1;
-    if (defender.type === 'MAGE') knightMageHits += 1;
-  }
-
-  const damageByDefender = new Map<number, number>();
-  const attacksByDefender = new Map<number, AttackIntent[]>();
-  const damageByBuilding = new Map<number, number>();
-  for (const a of attacks) {
-    if (a.defenderKind === 'BUILDING') {
-      damageByBuilding.set(a.defenderId, (damageByBuilding.get(a.defenderId) ?? 0) + a.damage);
-      continue;
-    }
-    const defender = unitsById.get(a.defenderId);
-    const mitigatedDamage = defender?.type === 'KNIGHT'
-      ? a.damage * (1 - getKnightDamageReductionPctForTier(defender.tier))
-      : a.damage;
-    damageByDefender.set(a.defenderId, (damageByDefender.get(a.defenderId) ?? 0) + mitigatedDamage);
-    const list = attacksByDefender.get(a.defenderId);
-    const storedAttack = mitigatedDamage === a.damage ? a : { ...a, damage: mitigatedDamage };
-    if (list) {
-      list.push(storedAttack);
-    } else {
-      attacksByDefender.set(a.defenderId, [storedAttack]);
-    }
-  }
-
-  const attackedByAttacker = new Set(attacks.filter(a => a.attackerKind === 'UNIT').map(a => a.attackerId));
-  const knightBleedStacksAdded = new Map<number, number>();
-  for (const attack of attacks) {
-    if (attack.attackerKind !== 'UNIT' || attack.defenderKind !== 'UNIT') continue;
-    const defender = unitsById.get(attack.defenderId);
-    if (defender?.type !== 'KNIGHT') continue;
-    knightBleedStacksAdded.set(attack.attackerId, (knightBleedStacksAdded.get(attack.attackerId) ?? 0) + 1);
-  }
-  const xpGains = new Map<number, number>();
-  const humanKillBlowCounts = new Map<number, number>();
-  const buildingKillCounts = new Map<number, number>();
-
-  for (const [defenderId, defenderAttacks] of attacksByDefender) {
-    const defender = alive.find(u => u.id === defenderId);
-    if (!defender) continue;
-    let remainingHp = defender.hp;
-    let killerAttack: AttackIntent | null = null;
-    for (const attack of defenderAttacks) {
-      remainingHp -= attack.damage;
-      if (remainingHp <= 0) {
-        killerAttack = attack;
-        break;
-      }
-    }
-    if (!killerAttack) continue;
-    if (killerAttack.attackerKind === 'UNIT') {
-      const gain = XP_REWARD[defender.type];
-      xpGains.set(killerAttack.attackerId, (xpGains.get(killerAttack.attackerId) ?? 0) + gain);
-      const killer = unitsById.get(killerAttack.attackerId);
-      if (killer && isHumanUnitType(killer.type)) {
-        humanKillBlowCounts.set(killerAttack.attackerId, (humanKillBlowCounts.get(killerAttack.attackerId) ?? 0) + 1);
-      }
-    } else {
-      buildingKillCounts.set(killerAttack.attackerId, (buildingKillCounts.get(killerAttack.attackerId) ?? 0) + 1);
-    }
-  }
-
-  const afterBuildingAttacks = aliveBuildings
-    .map(b => {
-      const damage = damageByBuilding.get(b.id) ?? 0;
-      const hp = Math.max(0, b.hp - damage);
-      const attackStats = getBuildingAttackStats(b.type, b.tier ?? 1);
-      const killCount = buildingKillCounts.get(b.id) ?? 0;
-      const roundAttackSpeedBonusPct = (b.roundAttackSpeedBonusPct ?? 0) + killCount * 0.01;
-      const attackCooldownMs =
-        buildingsThatAttacked.has(b.id) && attackStats
-          ? attackStats.attackCooldownMs / (1 + roundAttackSpeedBonusPct)
-          : b.attackCooldownMs;
-      return { ...b, hp, attackCooldownMs, roundAttackSpeedBonusPct };
-    })
-    .filter(b => b.hp > 0);
-
-  let afterAttacks = alive
-    .map(u => {
-      const totalDamage = damageByDefender.get(u.id) ?? 0;
-      const attackCooldownMs = attackedByAttacker.has(u.id) ? getUnitBlueprint(u.type).attackCooldownMs : u.attackCooldownMs;
-      const gainedXp = xpGains.get(u.id) ?? 0;
-      const xp = addXp(u.xp, gainedXp, u.type, u.tier);
-      const killBlowsThisStep = humanKillBlowCounts.get(u.id) ?? 0;
-      const roundDamageBonusPct = (u.roundDamageBonusPct ?? 0) + killBlowsThisStep * 0.01;
-      const roundKillBlows = (u.roundKillBlows ?? 0) + killBlowsThisStep;
-      const bleedStacks = (u.bleedStacks ?? 0) + (knightBleedStacksAdded.get(u.id) ?? 0);
-      const bleedDamage = u.maxHp * 0.01 * bleedStacks * (params.deltaMs / 1000);
-      const hp = Math.max(0, u.hp - totalDamage - bleedDamage);
-      const oilFlaskDrop = oilFlaskDrops.get(u.id);
-      return {
-        ...u,
-        hp,
-        attackCooldownMs,
-        xp,
-        roundDamageBonusPct,
-        roundKillBlows,
-        bleedStacks,
-        oilFlaskUsed: u.oilFlaskUsed || !!oilFlaskDrop,
-        oilFlaskX: oilFlaskDrop?.x ?? u.oilFlaskX,
-        oilFlaskY: oilFlaskDrop?.y ?? u.oilFlaskY,
-      };
-    })
-    .filter(u => u.hp > 0);
-
-  const processedBloodGoblinDeaths = new Set<number>();
-  while (true) {
-    const newlyDeadBloodGoblins = alive.filter(
-      unit => unit.type === 'BLOOD_GOBLIN' && !processedBloodGoblinDeaths.has(unit.id) && !afterAttacks.some(survivor => survivor.id === unit.id)
-    );
-    if (newlyDeadBloodGoblins.length === 0) break;
-    const splashDamageByUnit = new Map<number, number>();
-    for (const deadBloodGoblin of newlyDeadBloodGoblins) {
-      processedBloodGoblinDeaths.add(deadBloodGoblin.id);
-      for (const survivor of afterAttacks) {
-        if (survivor.team === deadBloodGoblin.team) continue;
-        if (chebyshev(getUnitCenter(survivor), getUnitCenter(deadBloodGoblin)) > 5) continue;
-        splashDamageByUnit.set(survivor.id, (splashDamageByUnit.get(survivor.id) ?? 0) + 1);
-      }
-    }
-    if (splashDamageByUnit.size === 0) continue;
-    afterAttacks = afterAttacks
-      .map(unit => ({ ...unit, hp: Math.max(0, unit.hp - (splashDamageByUnit.get(unit.id) ?? 0)) }))
-      .filter(unit => unit.hp > 0);
-  }
-
-  const deadUnits = alive.filter(unit => !afterAttacks.some(survivor => survivor.id === unit.id));
-  let afterDeathBuffs = afterAttacks.map(unit => ({ ...unit }));
-  for (const deadUnit of deadUnits) {
-    if (!isGoblinPackUnitType(deadUnit.type)) continue;
-    afterDeathBuffs = afterDeathBuffs.map(unit => {
-      const blueprint = getUnitBlueprint(unit.type);
-      const deathBonusRadius = blueprint.goblinDeathHpBonusRadius ?? 0;
-      const deathBonusPerDeath = blueprint.goblinDeathHpBonusPerDeath ?? 0;
-      if (deathBonusRadius <= 0 || deathBonusPerDeath <= 0) return unit;
-      if (chebyshev(getUnitCenter(unit), getUnitCenter(deadUnit)) > deathBonusRadius) return unit;
-      return { ...unit, roundHpBonusPct: (unit.roundHpBonusPct ?? 0) + deathBonusPerDeath };
-    });
-  }
-  afterDeathBuffs = applyUnitHpBonuses(afterDeathBuffs);
-
-  let nextSpawnId = alive.reduce((maxId, unit) => Math.max(maxId, unit.id), 0) + 1;
-  const spawnedUnitsFromDeaths: UnitState[] = [];
-
-  const occupiedAfterAttacks = new Map<string, string>();
-  const buildingsById = new Map<number, BuildingState>(aliveBuildings.map(building => [building.id, building]));
-  for (const unit of afterDeathBuffs) {
-    const footprint = getUnitFootprint(unit.type);
-    for (let dy = 0; dy < footprint.height; dy++) {
-      for (let dx = 0; dx < footprint.width; dx++) {
-        occupiedAfterAttacks.set(keyOf(unit.x + dx, unit.y + dy), `unit:${unit.id}`);
-      }
-    }
-  }
-  for (const building of afterBuildingAttacks) {
-    const footprint = getBuildingFootprint(building.type);
-    for (let dy = 0; dy < footprint.height; dy++) {
-      for (let dx = 0; dx < footprint.width; dx++) {
-        occupiedAfterAttacks.set(keyOf(building.x + dx, building.y + dy), `building:${building.id}`);
-      }
-    }
-  }
-
-  afterDeathBuffs = afterDeathBuffs.map(unit => {
-    if (unit.type !== 'MAGE' || unit.isMirrorImage || unit.mageBlinkUsed) return unit;
-    if ((damageByDefender.get(unit.id) ?? 0) <= 0) return unit;
-
-    const incomingAttack = attacks.find(attack => attack.defenderKind === 'UNIT' && attack.defenderId === unit.id);
-    const attackerUnit = incomingAttack?.attackerKind === 'UNIT' ? unitsById.get(incomingAttack.attackerId) : null;
-    const attackerBuilding = incomingAttack?.attackerKind === 'BUILDING' ? buildingsById.get(incomingAttack.attackerId) : null;
-    const attackerCenter = attackerUnit
-      ? getUnitCenter(attackerUnit)
-      : attackerBuilding
-        ? getBuildingCenter(attackerBuilding)
-        : { x: unit.x, y: unit.team === 'PLAYER' ? unit.y + 1 : unit.y - 1 };
-
-    const unitCenter = getUnitCenter(unit);
-    const deltaX = unitCenter.x - attackerCenter.x;
-    const deltaY = unitCenter.y - attackerCenter.y;
-    const blinkDirection =
-      Math.abs(deltaY) >= Math.abs(deltaX) && deltaY !== 0
-        ? { x: 0, y: Math.sign(deltaY) }
-        : deltaX !== 0
-          ? { x: Math.sign(deltaX), y: 0 }
-          : { x: 0, y: unit.team === 'PLAYER' ? -1 : 1 };
-    const blinkOrigin = { x: unit.x + blinkDirection.x * 5, y: unit.y + blinkDirection.y * 5 };
-
-    for (const cell of getUnitFootprintCells(unit.type, { x: unit.x, y: unit.y })) {
-      occupiedAfterAttacks.delete(keyOf(cell.x, cell.y));
-    }
-
-    const blinkAnchor = findNearestOpenSpawnAnchor(params.grid, unit, blinkOrigin, occupiedAfterAttacks) ?? { x: unit.x, y: unit.y };
-    const blinkedMage = { ...unit, x: blinkAnchor.x, y: blinkAnchor.y, mageBlinkUsed: true };
-
-    for (const cell of getUnitFootprintCells(blinkedMage.type, blinkAnchor)) {
-      occupiedAfterAttacks.set(keyOf(cell.x, cell.y), `unit:${blinkedMage.id}`);
-    }
-
-    for (let i = 0; i < 4; i++) {
-      const spawn = spawnUnitNearOrigin({
-        grid: params.grid,
-        occupiedByKey: occupiedAfterAttacks,
-        unitType: 'MAGE',
-        origin: blinkAnchor,
-        team: blinkedMage.team,
-        tier: blinkedMage.tier,
-        nextSpawnId,
-      });
-      if (!spawn) break;
-      spawnedUnitsFromDeaths.push({
-        ...spawn,
-        hp: blinkedMage.maxHp * 0.1,
-        maxHp: blinkedMage.maxHp * 0.1,
-        attackCooldownMs: blinkedMage.attackCooldownMs,
-        moveCooldownMs: blinkedMage.moveCooldownMs,
-        inactiveMsRemaining: blinkedMage.inactiveMsRemaining,
-        xp: blinkedMage.xp,
-        roundHpBonusPct: blinkedMage.roundHpBonusPct,
-        roundDamageBonusPct: blinkedMage.roundDamageBonusPct,
-        roundKillBlows: blinkedMage.roundKillBlows,
-        bleedStacks: blinkedMage.bleedStacks,
-        bloodMageSpawnsCreated: blinkedMage.bloodMageSpawnsCreated,
-        mageBlinkUsed: true,
-        isMirrorImage: true,
-        statMultiplier: 0.1,
-        oilFlaskUsed: false,
-        oilFlaskX: null,
-        oilFlaskY: null,
-      });
-      nextSpawnId += 1;
-    }
-
-    return blinkedMage;
-  });
-
-  const bloodMages = alive.filter(unit => getUnitBlueprint(unit.type).spawnsOnDeathsInRange);
-  const bloodMageSpawnCounts = new Map<number, number>(
-    bloodMages.map(unit => [unit.id, unit.bloodMageSpawnsCreated ?? 0])
-  );
-
-  for (const deadUnit of deadUnits) {
-    if (deadUnit.type !== 'GOLEM') continue;
-    const goblinSquadSize = getPlacementOffsets('GOBLIN').length;
-    for (let i = 0; i < goblinSquadSize; i++) {
-      const spawn = spawnUnitNearOrigin({
-        grid: params.grid,
-        occupiedByKey: occupiedAfterAttacks,
-        unitType: 'GOBLIN',
-        origin: { x: deadUnit.x, y: deadUnit.y },
-        team: deadUnit.team,
-        tier: deadUnit.tier,
-        nextSpawnId,
-      });
-      if (!spawn) break;
-      spawnedUnitsFromDeaths.push(spawn);
-      nextSpawnId += 1;
-    }
-  }
-
-  for (const bloodMage of bloodMages) {
-    for (const deadUnit of deadUnits) {
-      if (deadUnit.type === 'BLOOD_GOBLIN') continue;
-      if (!isUnitWithinAttackRange(bloodMage, deadUnit)) continue;
-      const spawn = spawnUnitNearOrigin({
-        grid: params.grid,
-        occupiedByKey: occupiedAfterAttacks,
-        unitType: 'BLOOD_GOBLIN',
-        origin: { x: deadUnit.x, y: deadUnit.y },
-        team: bloodMage.team,
-        tier: deadUnit.tier,
-        nextSpawnId,
-      });
-      if (!spawn) continue;
-      spawnedUnitsFromDeaths.push(spawn);
-      bloodMageSpawnCounts.set(bloodMage.id, (bloodMageSpawnCounts.get(bloodMage.id) ?? 0) + 1);
-      nextSpawnId += 1;
-    }
-  }
-
-  for (const deadUnit of deadUnits) {
-    if (deadUnit.type !== 'BLOOD_MAGE') continue;
-    const explosionCount = (bloodMageSpawnCounts.get(deadUnit.id) ?? 0) * 2;
-    for (let i = 0; i < explosionCount; i++) {
-      const spawn = spawnUnitNearOrigin({
-        grid: params.grid,
-        occupiedByKey: occupiedAfterAttacks,
-        unitType: 'BLOOD_GOBLIN',
-        origin: { x: deadUnit.x, y: deadUnit.y },
-        team: deadUnit.team,
-        tier: deadUnit.tier,
-        nextSpawnId,
-      });
-      if (!spawn) break;
-      spawnedUnitsFromDeaths.push(spawn);
-      nextSpawnId += 1;
-    }
-  }
-
-  afterDeathBuffs = afterDeathBuffs.map(unit =>
-    unit.type === 'BLOOD_MAGE'
-      ? { ...unit, bloodMageSpawnsCreated: bloodMageSpawnCounts.get(unit.id) ?? unit.bloodMageSpawnsCreated }
-      : unit
+  const {
+    afterAttacks,
+    afterBuildingAttacks,
+    unitsById,
+    damageByDefender,
+    xpGains,
+    knightKnightHits,
+    knightArcherHits,
+    knightMageHits,
+  } = resolveDamage(params, alive, aliveBuildings, attacks, buildingsThatAttacked, oilFlaskDrops);
+  const { afterDeathBuffs, spawnedUnitsFromDeaths, occupiedAfterAttacks, nextSpawnId, blinked } = aftermath(
+    params,
+    alive,
+    aliveBuildings,
+    attacks,
+    afterAttacks,
+    afterBuildingAttacks,
+    unitsById,
+    damageByDefender
   );
 
   const unitsAfterSpawns = [...afterDeathBuffs, ...spawnedUnitsFromDeaths];
-  const aliveIdsAfterAttacks = new Set<number>(unitsAfterSpawns.map(u => u.id));
-  const afterAttacksById = new Map<number, UnitState>(unitsAfterSpawns.map(u => [u.id, u]));
+  const aliveIdsAfterAttacks = new Set<number>(unitsAfterSpawns.map((u) => u.id));
+  const afterAttacksById = new Map<number, UnitState>(unitsAfterSpawns.map((u) => [u.id, u]));
 
   const winners = new Map<number, MoveIntent>();
   const takenTargets = new Set<string>();
   for (const move of moves) {
-    if (!aliveIdsAfterAttacks.has(move.unitId)) continue;
+    if (blinked.has(move.unitId) || !aliveIdsAfterAttacks.has(move.unitId)) continue;
     const mover = afterAttacksById.get(move.unitId);
     if (!mover) continue;
     if (!canOccupyAnchor(params.grid, mover, { x: move.toX, y: move.toY }, occupiedAfterAttacks)) continue;
     const targetCells = getUnitFootprintCells(mover.type, { x: move.toX, y: move.toY });
-    if (targetCells.some(cell => takenTargets.has(keyOf(cell.x, cell.y)))) continue;
+    if (targetCells.some((cell) => takenTargets.has(keyOf(cell.x, cell.y)))) continue;
     for (const cell of targetCells) {
       takenTargets.add(keyOf(cell.x, cell.y));
     }
     winners.set(move.unitId, move);
   }
 
-  const movedUnits = unitsAfterSpawns.map(u => {
+  const movedUnits = unitsAfterSpawns.map((u) => {
     const winner = winners.get(u.id);
     if (!winner) return u;
     const movedUnit = { ...u, x: winner.toX, y: winner.toY };
@@ -601,7 +320,16 @@ export const stepBattle = (params: {
     };
   });
 
-  return { units: movedUnits, buildings: afterBuildingAttacks, xpGains, knightKnightHits, knightArcherHits, knightMageHits };
+  return {
+    strikes: attacks,
+    nextUnitId: nextSpawnId,
+    units: movedUnits,
+    buildings: afterBuildingAttacks,
+    xpGains,
+    knightKnightHits,
+    knightArcherHits,
+    knightMageHits,
+  };
 };
 
 export const countAliveByTeam = (units: readonly UnitState[], team: Team): number =>

@@ -41,6 +41,7 @@ export interface StartBattleAction {
 
 export interface TickAction {
   type: 'TICK';
+  preserveSurvivors?: boolean;
   deltaMs: number;
 }
 
@@ -76,6 +77,7 @@ export interface UpgradeAllUnitsAction {
 
 export interface UpgradeBuildingAction {
   type: 'UPGRADE_BUILDING';
+  buildingId?: number;
   buildingType: BuildingType;
 }
 

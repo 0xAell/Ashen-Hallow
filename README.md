@@ -1,171 +1,72 @@
-# Ashen-Hallow
+# Ashen Hallow
 
-Ashen-Hallow is a browser-based fantasy autobattler built with TypeScript and deployed on GitHub Pages. It started as a focused standalone rebuild of an earlier prototype and is now being hardened into a more professional, expandable strategy game with stronger combat identity, clearer faction mechanics, and a better long-term architecture plan.
+[**Play in your browser**](https://0xaell.github.io/Ashen-Hallow/) · [Download v0.1.0](https://github.com/0xAell/Ashen-Hallow/releases/tag/v0.1.0) · [Try a seeded challenge](https://0xaell.github.io/Ashen-Hallow/#v1-ORC-veteran-413)
 
-**Live game:** https://ael-dev3.github.io/Ashen-Hallow/  
-**Current version:** `v0.0.10`
+[![Ashen Hallow. A crowned knight beneath a red eclipse.](docs/images/title.jpg)](https://0xaell.github.io/Ashen-Hallow/)
 
-## Overview
+The enemy has already taken the field. You have two orders and a handful of gold. Do you hold the line with knights, save for a sniper, or send a squad around the flank?
 
-Ashen-Hallow is built around a fast preparation-and-resolution loop:
+Ashen Hallow is a single-player fantasy autobattler. Choose Humans or Orcs, read the opposing formation, then commit your army. Your soldiers keep their experience between battles. Buildings keep their wounds. When the eclipse begins, both hearts burn.
 
-- choose a faction
-- unlock units and buildings with gold
-- place forces on a grid-based battlefield
-- carry army progress across rounds
-- scale through economy, upgrades, synergies, and tactical positioning
-- outlast the opposing warhost before your side collapses
+## Your first battle
 
-The current playable foundation now has a clearer TypeScript module spine: domain types, catalog facades, AI planning, battle support helpers, reducer orchestration, rendering viewport state, input interaction mapping, and audio service wiring are separated into focused modules while existing gameplay entry points remain stable.
+![The deployment screen shows the enemy above the sun and six recruitment cards below.](docs/images/deployment.jpg)
 
-## v0.0.10 highlights
+1. Pick **New game** and **Pilgrim**. The enemy occupies the red ranks. Your army starts in blue.
+2. Drag a card onto the field or tap the card and a tile. Your first purchase includes the unlock. Use **Recruit** for a suggested hire. Drag troops to rearrange them for free.
+3. Press **Fight**. Pause or change the speed to follow a duel. The battle report lets you rewind and inspect the fight.
+4. Promote survivors marked ↑. At rounds 2, 5 and 8, choose one of three oaths. Each lasts for the rest of the campaign.
 
-- Fixed oil-field movement slow so units pay one intended slowed cooldown instead of compounding the slow twice
-- Added a regression proving an oil-slowed Goblin can move again after one slowed cooldown window
-- Kept existing Archer oil flask behavior and pathing polish while making movement debuffs feel less sticky and more readable
+![Knights hold the line while the Orc ambush approaches from the flank.](docs/images/battle.jpg)
 
-## v0.0.09 highlights
+| Warhost | Opening plan | What changes a fight |
+| --- | --- | --- |
+| Humans | Screen archers with knights and leave room for a mage to blink. | Archers slow the advance with oil and gain extra targets on kills. Snipers punish exposed back lines. |
+| Orcs | Pair hobgoblins, then send a six-goblin squad around a flank. | Golems break into goblins. Blood mages raise explosive summons from nearby deaths. |
 
-- Fixed human round-damage scaling so Knight, Archer, Sniper, and Mage kill-blow bonuses now affect later attacks instead of only updating round state
-- Added a combat regression that proves the +1% human kill-blow bonus changes follow-up damage output
-- Kept the v0.0.08 pathfinding, mobile canvas panning, and collapsed debug-monitor polish intact while tightening combat correctness
+| Oaths | Battle report |
+| --- | --- |
+| ![Three blessings offered after a battle](docs/images/oaths.jpg) | ![Strike damage and kills by unit type](docs/images/report.jpg) |
 
-## v0.0.08 highlights
+### The stakes
 
-- Fixed same-lane pathing so blocked units use their true center and deterministic orbit side instead of drifting right from half-cell target math
-- Improved fallback movement scoring so units choose valid detours more consistently when the direct cell is occupied
-- Added mobile touch-drag panning on the battle canvas while preserving tap-to-place and long-press tooltips
-- Collapsed the debug monitor by default so the playable screen feels cleaner while keeping the expand-on-demand diagnostics
-- Added regression/architecture coverage for the new pathfinding and input polish gates
+- Each heart begins at 32. Surviving troops deal their hire value, with goblin squads split into sixths. Echoes, blood goblins and structures have no hire value. A battle win deals at least 2.
+- After the first battle the gold lanes open. New flankers arrive after five seconds. Buildings stay in the home ranks.
+- A mine adds income. A loan gives 2 gold now and costs 3 next round. Training slots refresh at dawn.
+- Starting at round 8, the eclipse burns both hearts for 1, then 3, then 5 and so on. A campaign ends within 13 rounds.
 
-## v0.0.07 highlights
+### Play again
 
-- Engine domain types now live in explicit `engine/domain` modules instead of one catch-all game type file
-- Unit and building catalogs moved behind production-facing catalog facades
-- Enemy AI, reducer helpers, battle support utilities, rendering viewport, render theme, input interactor, and audio service were split into focused modules
-- Added an architecture-contract test that enforces module boundaries and file-size budgets alongside gameplay regression coverage
-- Fixed the in-game debug overlay mounting path while preserving the current UI and deterministic combat behavior
+**Daily vigil** gives everyone the same starting faction, seed and oath choices for the UTC day. The enemy responds to your purchases and deployment. Use **Campaign history → Copy challenge link** to share the opening of any campaign. A link contains only the faction, difficulty and seed.
 
-## v0.0.06 highlights
+The game keeps one campaign and a local win record in your browser when storage is available. Returning during combat restores the last deployment. **Watch battle** leaves your save alone. The [standalone HTML](https://github.com/0xAell/Ashen-Hallow/releases/download/v0.1.0/Ashen-Hallow-0.1.0.html) includes the artwork, fonts, music and game engine. Open the downloaded file in a browser. Saves stay with the browser and origin you used.
 
-- Archer Tower upgrades now double tower combat stats, gain additional targets, and ramp attack speed on kills
-- Knight upgrades now add stacking damage reduction per upgraded tier
-- Goblin Cave spawn tempo now accelerates throughout each round
-- Blood Goblin deaths now punish nearby enemies with splash damage
-- hovered combat tooltips now expose live HP, bleed, and temporary round buffs for faster battlefield reads
-
-## Core gameplay pillars
-
-- **Autobattler combat** — battles resolve automatically once preparation ends
-- **Persistent army building** — units and structures matter across rounds
-- **Grid deployment** — positioning is a core skill expression layer
-- **Faction identity** — Humans and Orcs support distinct playstyles
-- **Economy and upgrades** — gold, structures, XP, and timing shape momentum
-- **Deterministic gameplay regression coverage** — core combat behaviors and architecture boundaries are validated through automated tests
-
-## Factions
-
-The player chooses a faction at match start. The AI takes the opposite faction.
-
-### Humans
-
-Humans focus on discipline, ranged pressure, battlefield control, and scaling through precision.
-
-**Units**
-- Knight
-- Archer
-- Sniper
-- Mage
-
-**Buildings**
-- Gold Mine
-- Archer Tower
-
-### Orcs
-
-Orcs focus on swarm pressure, death triggers, brute force, and chaotic snowballing.
-
-**Units**
-- Goblin Squad
-- Golem
-- Blood Mage
-- Hobgoblin
-
-**Buildings**
-- Gold Mine
-- Goblin Cave
-
-## Recent combat upgrades
-
-Recent releases strengthened faction identity and readability with mechanics such as:
-
-- Blood Mages spawning one Blood Goblin per Blood Mage in range for each qualifying death
-- Archers chaining extra targets after earning kills in the round
-- Archers dropping oil fields on first contact to slow enemy movement
-- Mages blinking and generating mirror images on first hit
-- Knights applying stacking bleed to units that strike them
-- extra battlefield visuals for ability states and influence zones
-
-## Visual direction
-
-Ashen-Hallow is aiming for a distinct blood-lit sacred-horror battlefield rather than a generic browser UI. The current direction emphasizes:
-
-- darker battlefield surfaces
-- crimson-led highlights and stronger contrast
-- clearer combat silhouettes and status readability
-- cleaner game-like framing instead of app-like panels
-- ritual-war fantasy atmosphere over placeholder aesthetics
-
-## Technical direction
-
-The current codebase is stable and playable. v0.0.10 keeps the modular TypeScript spine from v0.0.07 and the recent pathfinding/combat polish while tightening oil-field movement timing so slows are applied once instead of compounded. Short-term engineering priorities are:
-
-- break oversized simulation and UI files into smaller systems
-- move toward more data-driven ability definitions
-- improve GitHub/project hygiene, docs, and contributor workflows
-- strengthen test coverage and production-readiness guardrails
-
-See:
-
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
-- [`docs/ROADMAP.md`](docs/ROADMAP.md)
-- [`docs/SPACETIMEDB_INTEGRATION.md`](docs/SPACETIMEDB_INTEGRATION.md)
-- [`CONTRIBUTING.md`](CONTRIBUTING.md)
-- [`SECURITY.md`](SECURITY.md)
+| Action | Controls |
+| --- | --- |
+| Select a card | 1–6 or tap |
+| Aim and place | Arrows and Enter, drag, or tap |
+| Inspect | Hover or hold a piece |
+| Cancel or undo | Escape or right-click to cancel, Z to undo |
+| Fight or pause | Space |
+| Adjust the camera | Wheel or + and −, drag empty ground to pan, target to follow |
+| Diagnostics | D |
 
 ## Development
 
-```bash
-npm install
+Use Node 22.12 or later and npm.
+
+```sh
+npm ci
 npm run dev
 ```
 
-## Build
+- `npm test` builds the site and runs gameplay, campaign and architecture checks.
+- `npm run test:balance` plays 240 seeded campaigns and checks the simulation frame by frame.
+- `npx playwright install chromium webkit` installs the browsers for local QA. After building, run `npm run test:browser` and `WEBKIT=1 npm run test:browser`.
+- `npm run package` creates the offline HTML and SHA-256 checksum in `release/`.
 
-```bash
-npm run build
-```
+[Release notes](docs/releases/v0.1.0.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-## Test
+## Credits
 
-```bash
-npm test
-```
-
-## GitHub workflows
-
-The repository includes:
-
-- CI validation on pushes and pull requests
-- GitHub Pages deployment from `main`
-- issue templates for bugs and feature requests
-- a pull request template for consistent review hygiene
-
-## Repository notes
-
-- Original prototype reference: https://github.com/ael-dev3/Mechabellum-prototype
-- Ashen-Hallow is the dedicated rebuild and now diverges through faction-based combat design, improved AI behavior, more polished visuals, and stronger release discipline
-
-## License
-
-This project is released under [The Unlicense](LICENSE), placing it in the public domain to the fullest extent allowed by law.
+Ashen Hallow grew from the [original prototype](https://github.com/ael-dev3/Mechabellum-prototype). The project retains its [Unlicense](LICENSE). The bundled [Cinzel](public/licenses/cinzel.txt) and [Figtree](public/licenses/figtree.txt) fonts carry their own licenses. Development of v0.1 used AI assistance for design, code, testing and original artwork.

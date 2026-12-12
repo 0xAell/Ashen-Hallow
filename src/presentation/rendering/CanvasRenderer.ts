@@ -1,594 +1,230 @@
 import type { CellCoord, GameState } from '../../engine/game/types';
-import { getPlacementFootprint, getUnitBlueprint, getUnitFootprint } from '../../engine/game/unitCatalog';
-import { getBuildingBlueprint, getBuildingFootprint } from '../../engine/game/buildingCatalog';
-import { toRoman, xpRequiredForTier } from '../../engine/game/xp';
-import { isPlayerDeployableCell } from '../../engine/game/grid';
-import { GAME_CONFIG } from '../../engine/config/gameConfig';
-import type { GridLayout } from './types';
+import { getPlacementFootprint } from '../../engine/game/unitCatalog';
+import { getBuildingAttackStats, getBuildingFootprint } from '../../engine/game/buildingCatalog';
+import { structure, type Piece } from '../../engine/catalog/abilities';
+import { issue, blueprint, type Order } from '../../engine/game/orders';
+import { xpRequiredForTier } from '../../engine/game/xp';
 import { CanvasViewport } from './CanvasViewport';
-import { FLANK_TINT_ENEMY_DEPLOY, FLANK_TINT_LOCKED, FLANK_TINT_PLAYER_DEPLOY, INACTIVE_UNIT_FILL, TEAM_STROKE, ZONE_FILL } from './renderTheme';
+import { center, colors, footprint, key, loadArt, miniature, size, type Actor } from './renderTheme';
+import { Effects } from './Effects';
 
+const board = loadArt('board');
+const tau = 2 * Math.PI;
+export interface Overlay {
+  order: Order | null;
+  hover: CellCoord | null;
+  focus: Actor | null;
+  fraction: number;
+  now: number;
+}
 export class CanvasRenderer {
-  private readonly canvas: HTMLCanvasElement;
-  private readonly ctx: CanvasRenderingContext2D;
-  private readonly fontFamily: string;
-  private readonly viewport = new CanvasViewport();
-
+  readonly viewport = new CanvasViewport();
+  readonly effects = new Effects();
+  private ctx: CanvasRenderingContext2D;
+  private reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   constructor(canvas: HTMLCanvasElement) {
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas 2D context not available');
-    this.canvas = canvas;
-    this.ctx = ctx;
-    this.fontFamily = getComputedStyle(document.body).fontFamily || 'system-ui';
+    this.ctx = canvas.getContext('2d')!;
   }
-
-  public resizeToCssPixels(width: number, height: number): void {
-    const dpr = Math.max(1, window.devicePixelRatio || 1);
+  resize(width: number, height: number) {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
     this.viewport.resizeToCssPixels(width, height);
-    this.canvas.width = Math.floor(width * dpr);
-    this.canvas.height = Math.floor(height * dpr);
+    this.ctx.canvas.width = Math.round(width * dpr);
+    this.ctx.canvas.height = Math.round(height * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.ctx.imageSmoothingQuality = 'medium';
   }
-
-  public getLayout(state: GameState): GridLayout {
-    return this.viewport.getLayout(state.grid);
-  }
-
-  public getPan(): { x: number; y: number } {
-    return this.viewport.getPan();
-  }
-
-  public getZoom(): number {
-    return this.viewport.getZoom();
-  }
-
-  public setPan(state: GameState, panX: number, panY: number): void {
-    this.viewport.setPan(state.grid, panX, panY);
-  }
-
-  public panBy(state: GameState, dx: number, dy: number): void {
-    this.viewport.panBy(state.grid, dx, dy);
-  }
-
-  public setZoom(state: GameState, zoom: number): void {
-    this.viewport.setZoom(state.grid, zoom);
-  }
-
-  public setZoomAt(state: GameState, zoom: number, anchorX: number, anchorY: number): void {
-    this.viewport.setZoomAt(state.grid, zoom, anchorX, anchorY);
-  }
-
-  public zoomBy(state: GameState, factor: number, anchorX: number, anchorY: number): void {
-    this.viewport.zoomBy(state.grid, factor, anchorX, anchorY);
-  }
-
-  public cellToCanvasCenter(state: GameState, cell: CellCoord): { x: number; y: number } {
-    return this.viewport.cellToCanvasCenter(state.grid, cell);
-  }
-
-  public canvasToCell(state: GameState, canvasX: number, canvasY: number): CellCoord | null {
-    return this.viewport.canvasToCell(state.grid, canvasX, canvasY);
-  }
-
-  public render(state: GameState): void {
-    const { width, height } = this.viewport.getSizeCssPx();
-    if (width <= 0 || height <= 0) return;
-
-    const ctx = this.ctx;
-    ctx.clearRect(0, 0, width, height);
-
-    // Backdrop
-    const bg = ctx.createLinearGradient(0, 0, 0, height);
-    bg.addColorStop(0, 'rgba(255, 255, 255, 0.04)');
-    bg.addColorStop(1, 'rgba(0, 0, 0, 0.10)');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, width, height);
-
-    const layout = this.getLayout(state);
-
-    // Zone backgrounds
-    for (let y = 0; y < state.grid.rows; y++) {
-      const zone = state.grid.cells[y][0]?.zone;
-      const rowTop = layout.gridTopPx + y * layout.cellSizePx;
-      ctx.fillStyle = zone ? ZONE_FILL[zone] : 'rgba(255, 255, 255, 0.02)';
-      ctx.fillRect(layout.gridLeftPx, rowTop, layout.gridWidthPx, layout.cellSizePx);
+  render(s: GameState, ui: Overlay) {
+    const c = this.ctx,
+      { width, height } = this.viewport.getSizeCssPx();
+    if (!width || !height) return;
+    const { cellSizePx: px, gridLeftPx: left, gridTopPx: top } = this.viewport.getLayout(s.grid);
+    const t = s.battleTimeMs + ui.fraction * 120,
+      planning = s.phase !== 'BATTLE';
+    c.clearRect(0, 0, width, height);
+    c.save();
+    c.translate(left, top);
+    c.scale(px, px);
+    const { cols: w, rows: h } = s.grid;
+    if (board.naturalWidth) c.drawImage(board, 0, 0, w, h);
+    c.fillStyle = '#0e090c35';
+    c.fillRect(0, 0, w, h);
+    c.lineWidth = 1 / px;
+    c.strokeStyle = '#bc956951';
+    c.strokeRect(0, 0, w, h);
+    if (planning) this.zones(s, px, !!ui.order, !ui.order || !structure(ui.order.piece));
+    for (const u of s.units)
+      if (u.oilFlaskX !== null && u.oilFlaskY !== null) {
+        c.fillStyle = '#09051470';
+        c.strokeStyle = '#c4a76c65';
+        c.beginPath();
+        c.rect(u.oilFlaskX - 4, u.oilFlaskY - 4, 8, 8);
+        c.fill();
+        c.stroke();
+      }
+    if (ui.focus) this.range(ui.focus.type, center(ui.focus), px, ui.focus.tier);
+    const aim = ui.order,
+      cell = ui.hover;
+    const valid = aim && cell && !issue(s, aim, cell);
+    if (cell && planning) {
+      const dims = aim
+        ? structure(aim.piece)
+          ? getBuildingFootprint(aim.piece)
+          : getPlacementFootprint(aim.piece)
+        : { width: 1, height: 1 };
+      const { width: a, height: b } = dims;
+      const color = !aim ? '#f8db99' : valid ? '#96ffc4' : '#ff6c55';
+      c.fillStyle = color + '48';
+      c.strokeStyle = color;
+      c.lineWidth = 2 / px;
+      c.fillRect(cell.x, cell.y, a, b);
+      c.strokeRect(cell.x, cell.y, a, b);
+      if (aim && valid && !ui.focus) this.range(aim.piece, { x: cell.x + a / 2, y: cell.y + b / 2 }, px);
     }
-
-    this.drawFlankOverlays(state, layout);
-
-    // Grid border
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(layout.gridLeftPx, layout.gridTopPx, layout.gridWidthPx, layout.gridHeightPx);
-
-    // Grid lines
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
-    for (let x = 1; x < state.grid.cols; x++) {
-      const lineX = layout.gridLeftPx + x * layout.cellSizePx;
-      ctx.beginPath();
-      ctx.moveTo(lineX, layout.gridTopPx);
-      ctx.lineTo(lineX, layout.gridTopPx + layout.gridHeightPx);
-      ctx.stroke();
+    const actors: Actor[] = [...s.buildings, ...s.units].sort((a, b) => a.y - b.y);
+    for (const a of actors) {
+      const focus = ui.focus && key(ui.focus) === key(a);
+      const pose = planning
+        ? { ...center(a), flash: false }
+        : this.effects.pose(a, t, this.reduced.matches ? 1 : ui.fraction);
+      const { x, y } = pose;
+      const width = footprint(a.type).width;
+      const color = colors[a.team];
+      const compact = a.type === 'GOBLIN' || a.type === 'BLOOD_GOBLIN';
+      const crowded =
+        width === 1 &&
+        !compact &&
+        (planning ? actors.some((b) => b !== a && Math.abs(b.x - a.x) <= 1 && Math.abs(b.y - a.y) <= 1) : true);
+      const zoom = crowded ? (planning ? 1.31 : 1.42) : size(a.type);
+      const sleep = 'inactiveMsRemaining' in a && a.inactiveMsRemaining > 0 ? a.inactiveMsRemaining : 0;
+      const baseline = y + width * 0.39;
+      c.save();
+      c.beginPath();
+      c.ellipse(x, baseline, zoom * 0.49, zoom * 0.205, 0, 0, tau);
+      c.fillStyle = '#06040be0';
+      c.fill();
+      c.strokeStyle = focus ? '#ffe38a' : color;
+      c.lineWidth = focus ? 0.125 : 0.07;
+      c.stroke();
+      if (focus) {
+        c.fillStyle = '#ffda6f77';
+        c.fill();
+      }
+      if (sleep || ('isMirrorImage' in a && a.isMirrorImage)) c.globalAlpha = 0.53;
+      const idle = this.reduced.matches ? 0 : Math.sin((planning ? ui.now : t) / 330 + a.id) * 0.035;
+      const spriteY = Math.max(zoom * 0.5, baseline - zoom * 0.45 + (width === 1 ? idle : 0));
+      miniature(c, a.type, x, spriteY, zoom, a.team === 'ENEMY');
+      if (pose.flash && !this.reduced.matches) {
+        c.globalCompositeOperation = 'lighter';
+        c.globalAlpha = 0.5;
+        miniature(c, a.type, x, spriteY, zoom, a.team === 'ENEMY');
+      }
+      c.restore();
+      const barW = compact || crowded ? 0.82 : width > 1 ? 1.74 : 1.08;
+      const barY = Math.max(0.08, spriteY - zoom * 0.5 - 0.17);
+      const barH = Math.max(2 / px, 0.105);
+      c.fillStyle = '#07050a';
+      c.fillRect(x - barW / 2 - 0.05, barY - 0.045, barW + 0.1, barH + 0.09);
+      c.fillStyle = color;
+      c.fillRect(x - barW / 2, barY, barW * Math.max(0, a.hp / a.maxHp), barH);
+      c.fillStyle = '#ffdd79';
+      for (let i = 1; i < a.tier; i++) c.fillRect(x - barW / 2 + (i - 1) * 0.23, barY + barH + 0.04, 0.17, 0.085);
+      const ready =
+        planning &&
+        a.team === 'PLAYER' &&
+        ('upgradeReady' in a ? a.upgradeReady : a.xp >= xpRequiredForTier(a.type, a.tier));
+      if (ready || sleep) {
+        c.save();
+        c.font = 'bold ' + Math.max(0.5, 10 / px) + 'px sans-serif';
+        c.textAlign = 'center';
+        c.lineWidth = 0.12;
+        const text = ready ? '↑' : Math.ceil(sleep / 1000) + 's';
+        c.strokeStyle = '#09070c';
+        c.strokeText(text, x, barY - 0.09);
+        c.fillText(text, x, barY - 0.09);
+        c.restore();
+      }
     }
-    for (let y = 1; y < state.grid.rows; y++) {
-      const lineY = layout.gridTopPx + y * layout.cellSizePx;
-      ctx.beginPath();
-      ctx.moveTo(layout.gridLeftPx, lineY);
-      ctx.lineTo(layout.gridLeftPx + layout.gridWidthPx, lineY);
-      ctx.stroke();
+    if (aim && valid && cell) {
+      const f = structure(aim.piece) ? getBuildingFootprint(aim.piece) : getPlacementFootprint(aim.piece);
+      c.globalAlpha = 0.72;
+      if (aim.piece === 'GOBLIN') {
+        for (let i = 0; i < 6; i++)
+          miniature(c, aim.piece, cell.x + 0.5 + (i % 3), cell.y + 0.5 + Math.floor(i / 3), 1, false);
+      } else miniature(c, aim.piece, cell.x + f.width / 2, cell.y + f.height / 2, size(aim.piece), false);
     }
+    if (!planning) this.effects.draw(c, t, px);
+    c.restore();
+  }
 
-    // Hover highlight in deployment/intermission
-    if ((state.phase === 'DEPLOYMENT' || state.phase === 'INTERMISSION') && state.hoveredCell && !state.matchResult) {
-      const c = state.hoveredCell;
-      const isUnitPlacement = state.selectedPlacementKind === 'UNIT';
-      const footprint = isUnitPlacement
-        ? getPlacementFootprint(state.selectedUnitType)
-        : getBuildingFootprint(state.selectedBuildingType);
-      const selectedBlueprint = isUnitPlacement
-        ? getUnitBlueprint(state.selectedUnitType)
-        : getBuildingBlueprint(state.selectedBuildingType);
-      const isUnlocked = isUnitPlacement
-        ? state.unlockedUnits[state.selectedUnitType]
-        : state.unlockedBuildings[state.selectedBuildingType];
-      const buildingLimitReached = (() => {
-        if (isUnitPlacement) return false;
-        const maxCount = getBuildingBlueprint(state.selectedBuildingType).maxCount ?? 1;
-        const placedCount = state.buildings.filter(
-          b => b.type === state.selectedBuildingType && b.team === 'PLAYER'
-        ).length;
-        return placedCount >= maxCount;
-      })();
-      const hasUnitSlot = state.placementsUsedThisTurn < state.placementSlots;
-      const canPlace =
-        isUnlocked &&
-        !buildingLimitReached &&
-        (isUnitPlacement ? hasUnitSlot : true) &&
-        state.gold >= selectedBlueprint.placementCost;
-
-      const occupied = new Set<string>();
-      for (const deployment of state.deployments) {
-        const deploymentFootprint = getUnitFootprint(deployment.type);
-        for (let dy = 0; dy < deploymentFootprint.height; dy++) {
-          for (let dx = 0; dx < deploymentFootprint.width; dx++) {
-            occupied.add(`${deployment.x + dx},${deployment.y + dy}`);
-          }
+  private range(p: Piece, pt: CellCoord, px: number, tier = 1) {
+    const b = blueprint(p),
+      r = p === 'ARCHER_TOWER' ? getBuildingAttackStats(p, tier)?.attackRange : b.attackRange;
+    if (!r) return;
+    const c = this.ctx;
+    c.save();
+    c.beginPath();
+    c.rect(0, 0, 35, 20);
+    c.clip();
+    c.strokeStyle = '#efd08ec9';
+    c.fillStyle = '#e4bd7d17';
+    c.lineWidth = 1.5 / px;
+    c.setLineDash([0.3, 0.2]);
+    c.translate(pt.x, pt.y);
+    if (b.attackDistance !== 'CHEBYSHEV') {
+      c.rotate(Math.PI / 4);
+      c.scale(Math.SQRT1_2, Math.SQRT1_2);
+    }
+    c.fillRect(-r, -r, r * 2, r * 2);
+    c.strokeRect(-r, -r, r * 2, r * 2);
+    c.restore();
+  }
+  private zones(s: GameState, px: number, placing: boolean, troops: boolean) {
+    const c = this.ctx;
+    c.save();
+    const area = (x: number, y: number, w: number, tone: string, grid: boolean) => {
+      c.fillStyle = tone + (placing && grid ? '35' : '14');
+      c.fillRect(x, y, w, 8);
+      c.strokeStyle = tone + (placing && grid ? 'df' : '7b');
+      c.setLineDash([0.21, 0.22]);
+      c.lineWidth = 1.4 / px;
+      c.strokeRect(x, y, w, 8);
+      c.setLineDash([]);
+      if (!grid) return;
+      c.fillStyle = tone + (placing ? 'aa' : '79');
+      const dot = Math.max(0.075, 2 / px);
+      for (let i = x + 1; i < x + w; i++)
+        for (let j = y + 1; j < y + 8; j++) c.fillRect(i - dot / 2, j - dot / 2, dot, dot);
+      if (placing) {
+        c.strokeStyle = tone + '42';
+        c.beginPath();
+        c.lineWidth = 1 / px;
+        for (let i = x + 1; i < x + w; i++) {
+          c.moveTo(i, y);
+          c.lineTo(i, y + 8);
         }
-      }
-      for (const deployment of state.enemyDeployments) {
-        const deploymentFootprint = getUnitFootprint(deployment.type);
-        for (let dy = 0; dy < deploymentFootprint.height; dy++) {
-          for (let dx = 0; dx < deploymentFootprint.width; dx++) {
-            occupied.add(`${deployment.x + dx},${deployment.y + dy}`);
-          }
+        for (let i = y + 1; i < y + 8; i++) {
+          c.moveTo(x, i);
+          c.lineTo(x + w, i);
         }
+        c.stroke();
       }
-      for (const building of state.buildings) {
-        const buildingFootprint = getBuildingFootprint(building.type);
-        for (let dy = 0; dy < buildingFootprint.height; dy++) {
-          for (let dx = 0; dx < buildingFootprint.width; dx++) {
-            occupied.add(`${building.x + dx},${building.y + dy}`);
-          }
-        }
-      }
-
-      let footprintValid = canPlace;
-      for (let dy = 0; dy < footprint.height; dy++) {
-        for (let dx = 0; dx < footprint.width; dx++) {
-          const x = c.x + dx;
-          const y = c.y + dy;
-          if (x < 0 || x >= state.grid.cols || y < 0 || y >= state.grid.rows) {
-            footprintValid = false;
-            continue;
-          }
-          if (
-            !isPlayerDeployableCell(
-              state.grid,
-              { x, y },
-              state.turn,
-              GAME_CONFIG.flankColsPerSide,
-              GAME_CONFIG.flankUnlockTurn
-            )
-          ) {
-            footprintValid = false;
-            continue;
-          }
-          if (occupied.has(`${x},${y}`)) {
-            footprintValid = false;
-          }
-        }
-      }
-
-      const stroke = footprintValid ? 'rgba(46, 204, 113, 0.75)' : 'rgba(231, 76, 60, 0.75)';
-      for (let dy = 0; dy < footprint.height; dy++) {
-        for (let dx = 0; dx < footprint.width; dx++) {
-          const x = c.x + dx;
-          const y = c.y + dy;
-          if (x < 0 || x >= state.grid.cols || y < 0 || y >= state.grid.rows) continue;
-          this.drawCellOutline(x, y, layout, stroke);
-        }
-      }
-
-    }
-
-    const hoveredCell = state.hoveredCell;
-    const hoveredUnitId = hoveredCell
-      ? state.units.find(unit => {
-          const footprint = getUnitFootprint(unit.type);
-          return (
-            hoveredCell.x >= unit.x &&
-            hoveredCell.x < unit.x + footprint.width &&
-            hoveredCell.y >= unit.y &&
-            hoveredCell.y < unit.y + footprint.height
-          );
-        })?.id ?? null
-      : null;
-
-    // Buildings
-    for (const building of state.buildings) {
-      if (building.hp <= 0) continue;
-      this.drawBuilding(layout, building);
-    }
-
-    this.drawOilFlaskFields(state, layout);
-
-    // Units
-    const canModifyDeployments = (state.phase === 'DEPLOYMENT' || state.phase === 'INTERMISSION') && !state.matchResult;
-    const deploymentById = canModifyDeployments ? new Map(state.deployments.map(d => [d.id, d])) : null;
-    for (const unit of state.units) {
-      const blueprint = getUnitBlueprint(unit.type);
-      const footprint = getUnitFootprint(unit.type);
-      const center = this.unitToCanvasCenter(layout, unit, footprint);
-      const footprintPx = Math.min(footprint.width, footprint.height) * layout.cellSizePx;
-      const radiusScale = footprint.width > 1 || footprint.height > 1 ? 0.45 : 0.375;
-      const radius = Math.max(8, footprintPx * radiusScale);
-      const hpPct = unit.maxHp > 0 ? Math.max(0, Math.min(1, unit.hp / unit.maxHp)) : 0;
-      const isInactive = unit.inactiveMsRemaining > 0;
-
-      this.drawUnitAbilityEffects(state, layout, unit, center, radius);
-
-      ctx.save();
-      ctx.globalAlpha = unit.isMirrorImage ? 0.65 : 1;
-      ctx.beginPath();
-      ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
-      ctx.fillStyle = isInactive ? INACTIVE_UNIT_FILL : blueprint.color;
-      ctx.fill();
-
-      // Team border
-      ctx.lineWidth = unit.isMirrorImage ? 2 : 3;
-      ctx.strokeStyle = TEAM_STROKE[unit.team];
-      if (unit.isMirrorImage) {
-        ctx.setLineDash([4, 3]);
-      }
-      ctx.stroke();
-
-      if (hpPct < 1) {
-        const missingAngle = (1 - hpPct) * Math.PI * 2;
-        const startAngle = -Math.PI / 2;
-        ctx.globalCompositeOperation = 'destination-out';
-        ctx.beginPath();
-        ctx.moveTo(center.x, center.y);
-        ctx.arc(center.x, center.y, radius + ctx.lineWidth + 2, startAngle, startAngle + missingAngle);
-        ctx.closePath();
-        ctx.fill();
-      }
-      ctx.restore();
-
-      const tierText = toRoman(unit.tier);
-      if (tierText) {
-        const fontSize = Math.max(9, Math.floor(radius));
-        const textX = center.x + radius * 0.4;
-        const textY = center.y + radius * 0.4;
-        ctx.font = `700 ${fontSize}px ${this.fontFamily}`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = 'rgba(0, 0, 0, 0.65)';
-        ctx.strokeText(tierText, textX, textY);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
-        ctx.fillText(tierText, textX, textY);
-      }
-
-      if (state.selectedUnitId === unit.id || (state.phase === 'BATTLE' && hoveredUnitId === unit.id)) {
-        this.drawSelectionRing(center.x, center.y, radius);
-      }
-
-      if (canModifyDeployments && unit.team === 'PLAYER') {
-        const deployment = deploymentById?.get(unit.id) ?? null;
-        const upgradedThisTurn = deployment?.lastUpgradeTurn === state.turn;
-        const requiredXp = xpRequiredForTier(unit.type, unit.tier);
-        const canUpgrade = !upgradedThisTurn && unit.xp >= requiredXp && state.gold >= blueprint.placementCost;
-        if (canUpgrade) {
-          this.drawUpgradeArrow(center.x, center.y, radius);
-        }
-      }
-    }
-
-    // Results overlay
-    if (state.matchResult) {
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
-      ctx.fillRect(0, 0, width, height);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = `700 28px ${this.fontFamily}`;
-      const winner = state.matchResult.winner;
-      const text =
-        winner === 'DRAW'
-          ? 'Draw'
-          : winner === 'PLAYER'
-            ? 'Victory!'
-            : 'Defeat';
-      ctx.fillText(text, width / 2, height / 2);
-      ctx.font = `400 14px ${this.fontFamily}`;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
-      ctx.fillText('Match over.', width / 2, height / 2 + 32);
-    }
-  }
-
-  private unitToCanvasCenter(
-    layout: GridLayout,
-    unit: { x: number; y: number },
-    footprint: { width: number; height: number }
-  ): { x: number; y: number } {
-    return {
-      x: layout.gridLeftPx + (unit.x + footprint.width / 2) * layout.cellSizePx,
-      y: layout.gridTopPx + (unit.y + footprint.height / 2) * layout.cellSizePx,
     };
-  }
+    area(4, 12, 27, colors.PLAYER, true);
+    area(4, 0, 27, colors.ENEMY, false);
 
-  private drawCellOutline(x: number, y: number, layout: GridLayout, strokeStyle: string): void {
-    const left = layout.gridLeftPx + x * layout.cellSizePx;
-    const top = layout.gridTopPx + y * layout.cellSizePx;
-    this.ctx.strokeStyle = strokeStyle;
-    this.ctx.lineWidth = 2;
-    this.ctx.strokeRect(left + 1, top + 1, layout.cellSizePx - 2, layout.cellSizePx - 2);
-  }
-
-  private drawUnitAbilityEffects(
-    state: GameState,
-    layout: GridLayout,
-    unit: GameState['units'][number],
-    center: { x: number; y: number },
-    radius: number
-  ): void {
-    const ctx = this.ctx;
-    const pulse = state.battleTimeMs / 1000;
-
-    if (unit.type === 'ARCHER') {
-      if (unit.oilFlaskUsed) {
-        ctx.save();
-        ctx.strokeStyle = 'rgba(214, 137, 16, 0.65)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(center.x, center.y, radius + 3, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-      }
-      if ((unit.roundKillBlows ?? 0) > 0) {
-        ctx.save();
-        ctx.strokeStyle = 'rgba(245, 176, 65, 0.55)';
-        ctx.lineWidth = 2;
-        ctx.setLineDash([5, 4]);
-        ctx.beginPath();
-        ctx.arc(center.x, center.y, radius + 5 + Math.min(10, unit.roundKillBlows * 2), 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-      }
-    }
-
-    if (unit.type === 'KNIGHT') {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(215, 195, 195, 0.3)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(center.x, center.y, radius + 5, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    if (unit.type === 'MAGE') {
-      ctx.save();
-      if (unit.mageBlinkUsed) {
-        const glow = 0.35 + 0.15 * Math.sin(pulse * 8);
-        ctx.fillStyle = `rgba(139, 123, 216, ${glow})`;
-        ctx.beginPath();
-        ctx.arc(center.x, center.y, radius + 7, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      if (unit.isMirrorImage) {
-        ctx.strokeStyle = 'rgba(210, 228, 255, 0.55)';
-        ctx.lineWidth = 1.5;
-        ctx.setLineDash([2, 3]);
-        ctx.beginPath();
-        ctx.arc(center.x, center.y, radius + 4, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-
-    if (unit.type === 'BLOOD_MAGE') {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(159, 34, 53, 0.28)';
-      ctx.lineWidth = Math.max(1, layout.cellSizePx * 0.08);
-      ctx.beginPath();
-      ctx.arc(center.x, center.y, layout.cellSizePx * 10, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    if (unit.type === 'GOBLIN' || unit.type === 'BLOOD_GOBLIN') {
-      ctx.save();
-      ctx.strokeStyle = unit.type === 'GOBLIN' ? 'rgba(122, 199, 122, 0.22)' : 'rgba(159, 34, 53, 0.22)';
-      ctx.lineWidth = 1.25;
-      ctx.beginPath();
-      ctx.arc(center.x, center.y, radius + 3, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    if (unit.bleedStacks > 0) {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(185, 28, 28, 0.55)';
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([3, 3]);
-      ctx.beginPath();
-      ctx.arc(center.x, center.y, radius + 8 + Math.min(8, unit.bleedStacks), 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    if (unit.type === 'HOBGOBLIN') {
-      ctx.save();
-      const hpPulse = 0.2 + 0.08 * Math.sin(pulse * 5 + unit.id);
-      ctx.fillStyle = `rgba(111, 31, 31, ${hpPulse})`;
-      ctx.beginPath();
-      ctx.arc(center.x, center.y, radius + 6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-  }
-
-  private drawOilFlaskFields(state: GameState, layout: GridLayout): void {
-    for (const unit of state.units) {
-      if (unit.type !== 'ARCHER' || !unit.oilFlaskUsed || unit.oilFlaskX === null || unit.oilFlaskY === null) continue;
-      const center = this.viewport.cellToCanvasCenterWithLayout(layout, { x: unit.oilFlaskX, y: unit.oilFlaskY });
-      const radius = layout.cellSizePx * 10;
-      const ctx = this.ctx;
-      ctx.save();
-      ctx.fillStyle = 'rgba(120, 73, 10, 0.16)';
-      ctx.strokeStyle = 'rgba(214, 137, 16, 0.32)';
-      ctx.lineWidth = Math.max(1, layout.cellSizePx * 0.08);
-      ctx.beginPath();
-      ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    }
-  }
-
-  private drawFlankOverlays(state: GameState, layout: GridLayout): void {
-    const flankCols = Math.max(
-      0,
-      Math.min(GAME_CONFIG.flankColsPerSide, Math.floor(state.grid.cols / 2))
-    );
-    if (flankCols === 0) return;
-
-    const flankWidthPx = flankCols * layout.cellSizePx;
-    const rightLeft = layout.gridLeftPx + (state.grid.cols - flankCols) * layout.cellSizePx;
-    const flankActive = state.turn >= GAME_CONFIG.flankUnlockTurn;
-
-    for (let y = 0; y < state.grid.rows; y++) {
-      const zone = state.grid.cells[y][0]?.zone;
-      if (zone !== 'PLAYER' && zone !== 'ENEMY') continue;
-      const rowTop = layout.gridTopPx + y * layout.cellSizePx;
-      const tint =
-        zone === 'PLAYER'
-          ? flankActive
-            ? FLANK_TINT_ENEMY_DEPLOY
-            : FLANK_TINT_LOCKED
-          : flankActive
-            ? FLANK_TINT_PLAYER_DEPLOY
-            : FLANK_TINT_LOCKED;
-      this.ctx.fillStyle = tint;
-      this.ctx.fillRect(layout.gridLeftPx, rowTop, flankWidthPx, layout.cellSizePx);
-      this.ctx.fillRect(rightLeft, rowTop, flankWidthPx, layout.cellSizePx);
-    }
-  }
-
-  private drawBuilding(layout: GridLayout, building: GameState['buildings'][number]): void {
-    const ctx = this.ctx;
-    const blueprint = getBuildingBlueprint(building.type);
-    const footprint = getBuildingFootprint(building.type);
-    const left = layout.gridLeftPx + building.x * layout.cellSizePx;
-    const top = layout.gridTopPx + building.y * layout.cellSizePx;
-    const width = footprint.width * layout.cellSizePx;
-    const height = footprint.height * layout.cellSizePx;
-    const hpPct = building.maxHp > 0 ? Math.max(0, Math.min(1, building.hp / building.maxHp)) : 0;
-
-    ctx.save();
-    ctx.fillStyle = blueprint.color;
-    ctx.globalAlpha = 0.85;
-    ctx.fillRect(left + 1, top + 1, width - 2, height - 2);
-    ctx.globalAlpha = 1;
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = TEAM_STROKE[building.team];
-    ctx.strokeRect(left + 1.5, top + 1.5, width - 3, height - 3);
-
-    const barHeight = Math.max(4, Math.floor(layout.cellSizePx * 0.12));
-    const barY = top + height - barHeight - 2;
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
-    ctx.fillRect(left + 2, barY, width - 4, barHeight);
-    ctx.fillStyle = 'rgba(242, 213, 120, 0.95)';
-    ctx.fillRect(left + 2, barY, (width - 4) * hpPct, barHeight);
-
-    const label = blueprint.name.split(' ').map(word => word[0]).join('');
-    const fontSize = Math.max(10, Math.floor(Math.min(width, height) * 0.2));
-    ctx.font = `700 ${fontSize}px ${this.fontFamily}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(24, 18, 6, 0.75)';
-    ctx.fillText(label, left + width / 2 + 1, top + height / 2 + 1);
-    ctx.fillStyle = 'rgba(255, 245, 230, 0.92)';
-    ctx.fillText(label, left + width / 2, top + height / 2);
-
-    const tierText = building.tier > 1 ? toRoman(building.tier) : '';
-    if (tierText) {
-      const tierSize = Math.max(9, Math.floor(fontSize * 0.7));
-      ctx.font = `700 ${tierSize}px ${this.fontFamily}`;
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'top';
-      ctx.fillStyle = 'rgba(24, 18, 6, 0.7)';
-      ctx.fillText(tierText, left + width - 4, top + 4);
-      ctx.fillStyle = 'rgba(255, 245, 230, 0.9)';
-      ctx.fillText(tierText, left + width - 5, top + 3);
-    }
-    ctx.restore();
-  }
-
-  private drawSelectionRing(centerX: number, centerY: number, radius: number): void {
-    const ctx = this.ctx;
-    const ringRadius = radius + Math.max(4, radius * 0.25);
-    ctx.save();
-    ctx.strokeStyle = 'rgba(96, 209, 255, 0.95)';
-    ctx.lineWidth = Math.max(3, Math.floor(radius * 0.18));
-    ctx.shadowColor = 'rgba(96, 209, 255, 0.65)';
-    ctx.shadowBlur = Math.max(6, radius * 0.8);
-    ctx.beginPath();
-    ctx.arc(centerX, centerY, ringRadius, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  private drawUpgradeArrow(centerX: number, centerY: number, radius: number): void {
-    const ctx = this.ctx;
-    const arrowScale = 1.5;
-    const baseHeight = Math.max(10, radius * 1.15);
-    const baseWidth = Math.max(8, baseHeight * 0.7);
-    const arrowHeight = baseHeight * arrowScale;
-    const arrowWidth = baseWidth * arrowScale;
-    const stemWidth = Math.max(3, arrowWidth * 0.25);
-    const headHeight = arrowHeight * 0.55;
-    const stemHeight = arrowHeight - headHeight;
-    const baseY = centerY - radius - 2;
-    const tipY = baseY - arrowHeight;
-
-    ctx.save();
-    ctx.fillStyle = 'rgba(255, 214, 77, 0.95)';
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(centerX, tipY);
-    ctx.lineTo(centerX - arrowWidth / 2, tipY + headHeight);
-    ctx.lineTo(centerX - stemWidth / 2, tipY + headHeight);
-    ctx.lineTo(centerX - stemWidth / 2, tipY + headHeight + stemHeight);
-    ctx.lineTo(centerX + stemWidth / 2, tipY + headHeight + stemHeight);
-    ctx.lineTo(centerX + stemWidth / 2, tipY + headHeight);
-    ctx.lineTo(centerX + arrowWidth / 2, tipY + headHeight);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
+    if (s.turn > 1 && troops) for (const x of [0, 31]) area(x, 0, 4, '#f6c468', true);
+    c.font = '700 ' + Math.min(0.68, Math.max(0.4, 12 / px)) + 'px "Figtree Variable",sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    const label = (str: string, x: number, y: number, tone: string) => {
+      c.fillStyle = '#09080bbd';
+      c.fillRect(x - 1.84, y - 0.51, 3.68, 1.02);
+      c.fillStyle = tone;
+      c.fillText(str, x, y, 3.22);
+    };
+    label('ENEMY', 2, 8.7, colors.ENEMY);
+    label('DEPLOY', 2, 11.3, colors.PLAYER);
+    if (s.turn > 1 && troops) label('FLANK', 33, 8.7, '#ffdb85');
+    c.restore();
   }
 }

@@ -1,0 +1,316 @@
+.title-screen {
+  height: 100%;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  overflow: auto;
+  padding: 40px max(6vw, 25px);
+  background: #100e0e url('/art/intro.webp') 59% center/cover no-repeat;
+}
+.title-screen:before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg, #06050780, transparent 65%), linear-gradient(0deg, #090606a6, transparent 20%);
+}
+.title-screen .corner {
+  position: fixed;
+  right: max(22px, 2.7vw);
+  top: max(20px, 3vh);
+  z-index: 1;
+}
+.title-screen footer {
+  display: flex;
+  justify-content: space-between;
+  position: fixed;
+  inset: auto 3vw 2.5vh;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #b29e83;
+  font-size: 11px;
+  pointer-events: none;
+}
+.title-screen main {
+  animation: rise 0.5s ease-out;
+  margin: auto 0;
+}
+.title {
+  width: clamp(400px, 39vw, 760px);
+  text-align: center;
+}
+.brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+  gap: min(1.9vh, 18px);
+  margin-bottom: clamp(20px, 4.4vh, 52px);
+}
+.brand .sigil {
+  width: clamp(54px, 9vh, 116px);
+  filter: drop-shadow(0 0 11px #cf39165c);
+}
+.brand h1 {
+  color: #f4dfb6;
+  font-size: min(7.35vw, 12.3vh);
+  text-transform: uppercase;
+  line-height: 0.94;
+  font-weight: 640;
+  letter-spacing: 0.055em;
+  filter: drop-shadow(1px 3px 3px #060404);
+  background: linear-gradient(187deg, #ffedc7, #ecdbb9 30%, #a1794e 48%, #fff1cd 54%, #dfc395 84%, #966440);
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  padding: 0.08em 0 0.02em;
+}
+.brand h1 span {
+  font-size: 0.85em;
+  letter-spacing: 0.036em;
+}
+.brand .filigree {
+  width: 88%;
+}
+.menu-list {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  width: clamp(280px, 23vw, 390px);
+  gap: clamp(3px, 1.25vh, 14px);
+}
+.menu-list button {
+  width: 100%;
+  padding: 0 clamp(18px, 2vw, 36px);
+  justify-content: flex-start;
+  gap: 18px;
+  font-size: clamp(17px, 1.32vw, 23px);
+  letter-spacing: 0.05em;
+  min-height: clamp(40px, 5.5vh, 64px);
+}
+.menu-list .primary {
+  min-height: clamp(54px, 7vh, 86px);
+  margin-bottom: 5px;
+}
+.menu-list small,
+.menu-list .glyph:last-child {
+  margin-left: auto;
+}
+.menu-list .primary small {
+  color: #ffdaba;
+  font-size: 12px;
+}
+.item {
+  position: relative;
+  border-bottom: 1px solid #af844325;
+  color: #ebdabf;
+  text-shadow: 0 2px 4px black;
+}
+.item .glyph,
+.back {
+  color: var(--gold);
+}
+.item:hover {
+  background: linear-gradient(90deg, transparent, #ab663c33, transparent);
+}
+.record {
+  margin-top: 18px;
+  color: #ae9c83;
+  font-size: 13px;
+}
+.choose {
+  width: min(40vw, 560px);
+  margin-left: 4vw !important;
+}
+.back {
+  min-height: 38px;
+  margin-bottom: 3vh;
+  font-size: 14px;
+}
+.factions {
+  margin: 4vh 0;
+  display: grid;
+  gap: 12px;
+}
+.factions button {
+  padding: 10px;
+  gap: 18px;
+  justify-content: flex-start;
+  background: #110f0ef0;
+  text-align: left;
+  border: 1px solid #56432f;
+}
+.factions button[aria-pressed='true'] {
+  border-color: var(--gold);
+  background: linear-gradient(90deg, #43221c, #261810e6);
+}
+.factions .portrait {
+  width: clamp(65px, 10vh, 112px);
+}
+.factions b {
+  display: block;
+  font: 650 clamp(19px, 2vw, 26px) var(--display);
+  margin-bottom: 4px;
+}
+.factions button .glyph {
+  margin: 0 8px 0 auto;
+  color: var(--gold);
+}
+.choose .tabs {
+  margin: 14px 0 10px;
+}
+.choose .primary {
+  margin-top: 4vh;
+  width: 100%;
+}
+.embers {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: -1;
+}
+.embers i {
+  position: absolute;
+  top: 101%;
+  width: 2px;
+  height: 4px;
+  transform: rotate(26deg);
+  border-radius: 100%;
+  background: #f6a25c;
+  box-shadow: 0 0 7px 2px #ff521580;
+  animation: ember 11s linear infinite;
+}
+@keyframes ember {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  20%,
+  62% {
+    opacity: 0.9;
+  }
+  85% {
+    opacity: 0;
+  }
+  100% {
+    transform: translate(-16vw, -102vh) rotate(145deg);
+  }
+}
+@media (max-aspect-ratio: 5/4) {
+  .title-screen {
+    background-position: 67% center;
+    padding-inline: 4vw;
+  }
+  .title-screen:before {
+    background: linear-gradient(90deg, #080604e6, transparent);
+  }
+  .title {
+    width: 46vw;
+  }
+  .choose {
+    width: min(55vw, 480px);
+  }
+  .brand h1 {
+    font-size: 8.7vw;
+  }
+  .menu-list {
+    width: min(96%, 315px);
+  }
+}
+@media (max-width: 700px) and (orientation: portrait) {
+  .title-screen {
+    background-position: 80% top;
+    background-size: auto 65%;
+    align-items: flex-end;
+    padding: 0 0 6vh;
+  }
+  .title-screen:before {
+    background: linear-gradient(0deg, #0b090a 35%, transparent 78%);
+  }
+  .title-screen main {
+    width: min(100%, 440px);
+    margin: auto auto 0 !important;
+    padding: 2vh 24px 0;
+  }
+  .brand {
+    gap: 1vh;
+    margin-bottom: 1vh;
+  }
+  .brand h1 {
+    font-size: min(15.8vw, 9.6vh);
+    line-height: 0.96;
+  }
+  .brand .sigil {
+    display: none;
+  }
+  .menu-list .item {
+    min-height: 5.8vh;
+  }
+  .title-screen .choose {
+    background: #090709d9;
+    padding-bottom: 12px;
+  }
+  .stamp {
+    display: none;
+  }
+  .record {
+    margin-top: 3px;
+  }
+  .title-screen footer {
+    bottom: 1.5vh;
+  }
+}
+@media (max-height: 570px) {
+  .title-screen {
+    padding-block: 14px;
+  }
+  .brand {
+    gap: 2px;
+    margin-bottom: 12px;
+  }
+  .brand .sigil,
+  .title-screen footer {
+    display: none;
+  }
+  .brand h1 {
+    font-size: min(7vw, 11vh);
+  }
+  .menu-list button {
+    min-height: 34px;
+    font-size: 15px;
+  }
+  .menu-list .primary {
+    min-height: 40px;
+  }
+  .menu-list {
+    gap: 3px;
+  }
+  .factions {
+    margin: 10px 0;
+    gap: 5px;
+  }
+  .factions button {
+    padding: 5px;
+  }
+  .factions .portrait {
+    width: 45px;
+  }
+  .factions small {
+    font-size: 12px;
+  }
+  .choose {
+    width: min(65vw, 460px);
+  }
+  .choose .primary,
+  .choose .tabs,
+  .back {
+    margin-block: 4px;
+  }
+  .choose .eyebrow {
+    display: none;
+  }
+  .choose h2 {
+    font-size: 21px;
+  }
+}

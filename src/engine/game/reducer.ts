@@ -1,3 +1,4 @@
+import { maxBuildingTier } from './buildingCatalog';
 import { GAME_CONFIG } from '../config/gameConfig';
 import type { GameAction } from './actions';
 import { createGrid, isInBounds } from './grid';
@@ -402,12 +403,15 @@ export const gameReducer = (state: GameState, action: GameAction): GameState => 
     case 'UPGRADE_BUILDING': {
       if (!canModifyDeployments(state)) return state;
 
-      const building = state.buildings.find(b => b.type === action.buildingType && b.team === 'PLAYER');
+      const building = state.buildings.find(b => (action.buildingId === undefined || action.buildingId === b.id) && b.type === action.buildingType && b.team === 'PLAYER');
       if (!building) {
         const blueprint = getBuildingBlueprint(action.buildingType);
         return { ...state, message: { kind: 'error', text: `${blueprint.name} is not on your side.` } };
       }
 
+      if (building.tier >= maxBuildingTier(building.type)) {
+        return { ...state, message: { kind: 'error', text: 'Maximum building tier reached.' } };
+      }
       if (!building.upgradeReady) {
         return {
           ...state,
@@ -483,9 +487,10 @@ export const gameReducer = (state: GameState, action: GameAction): GameState => 
         nextUnitId: state.nextUnitId,
         deltaMs: action.deltaMs,
       });
-      const { units, buildings, xpGains, knightKnightHits, knightArcherHits, knightMageHits } = stepBattle({
+      const { units, buildings, xpGains, strikes, nextUnitId, knightKnightHits, knightArcherHits, knightMageHits } = stepBattle({
         grid: state.grid,
         units: spawnResult.units,
+        nextUnitId: spawnResult.nextUnitId,
         buildings: spawnResult.buildings,
         deltaMs: action.deltaMs,
       });
@@ -508,11 +513,12 @@ export const gameReducer = (state: GameState, action: GameAction): GameState => 
         battleTimeMs >= GAME_CONFIG.battleMaxTimeMs;
 
       if (battleDone) {
-        return endBattle({ ...state, deployments, enemyDeployments, sfxEvents, sfxEventId, buildings, nextUnitId: spawnResult.nextUnitId }, {
+        const ended = endBattle({ ...state, deployments, enemyDeployments, sfxEvents, sfxEventId, buildings, nextUnitId, strikes }, {
           units,
           battleTimeMs,
           timedOut: battleTimeMs >= GAME_CONFIG.battleMaxTimeMs,
         });
+        return action.preserveSurvivors ? { ...ended, units } : ended;
       }
 
       return {
@@ -524,7 +530,7 @@ export const gameReducer = (state: GameState, action: GameAction): GameState => 
         enemyDeployments,
         sfxEvents,
         sfxEventId,
-        nextUnitId: spawnResult.nextUnitId,
+        strikes, nextUnitId,
       };
     }
     case 'FORCE_END_BATTLE': {

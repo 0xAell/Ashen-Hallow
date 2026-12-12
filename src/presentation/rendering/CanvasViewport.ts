@@ -1,4 +1,4 @@
-import type { CellCoord, GridState } from '../../engine/game/types';
+import type { CellCoord, GameState, GridState } from '../../engine/game/types';
 import type { GridLayout } from './types';
 
 const GRID_MAP_SCALE = 4;
@@ -95,9 +95,38 @@ export class CanvasViewport {
     };
   }
 
+  // Fit the active fight with a stable margin. Ease with elapsed time, independent of frame rate.
+  public follow(s: GameState, elapsed: number): void {
+    const { width, height } = this.sizeCssPx;
+    if (!width || !height || !s.units.length) return;
+    let left = Infinity,
+      top = Infinity,
+      right = -Infinity,
+      bottom = -Infinity;
+    for (const actor of [...s.units, ...s.buildings]) {
+      if (actor.type === 'GOLD_MINE') continue;
+      left = Math.min(left, actor.x);
+      right = Math.max(right, actor.x + 1);
+      top = Math.min(top, actor.y);
+      bottom = Math.max(bottom, actor.y + 1);
+    }
+    const base = this.getBaseLayout(s.grid, 0.5).cellSizePx;
+    const cell = Math.min(width / (right - left + 6), height / (bottom - top + 6));
+    const target = Math.max(0.5, Math.min(width < 650 ? 1.45 : 0.88, cell / base / 2));
+    const blend = elapsed === 0 ? 1 : 1 - Math.exp(-elapsed / 360);
+    this.zoom += (target - this.zoom) * blend;
+    const scale = this.getBaseLayout(s.grid, this.zoom).cellSizePx;
+    const x = (s.grid.cols - left - right) * 0.5 * scale;
+    const y = (s.grid.rows - top - bottom) * 0.5 * scale;
+    this.setPan(s.grid, this.panPx.x + (x - this.panPx.x) * blend, this.panPx.y + (y - this.panPx.y) * blend);
+  }
+
   private getBaseLayout(grid: GridState, zoom: number): GridLayout {
     const { width, height } = this.sizeCssPx;
-    const cellSizePx = Math.max(4, Math.min(width / grid.cols, height / grid.rows) * GRID_MAP_SCALE * GRID_CELL_SCALE * zoom);
+    const cellSizePx = Math.max(
+      4,
+      Math.min(width / grid.cols, height / grid.rows) * GRID_MAP_SCALE * GRID_CELL_SCALE * zoom
+    );
     const gridWidthPx = grid.cols * cellSizePx;
     const gridHeightPx = grid.rows * cellSizePx;
     return {

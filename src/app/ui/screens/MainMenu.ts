@@ -1,141 +1,134 @@
 import type { Screen } from '../Screen';
 import type { Race } from '../../../engine/game/types';
-import { Button } from '../atoms/Button';
-import { Tooltip } from '../atoms/Tooltip';
+import { dailyRules, difficulties, muster, type Difficulty, type Vigil } from '../../../engine/game/vigil';
 import { CURRENT_VERSION } from '../../../engine/config/versionCatalog';
-import { getSoundEnabled, toggleSound } from '../audio';
-
-export interface MainMenuOptions {
-  onStartRace: (race: Race) => void;
-  onShowcase: () => void;
-}
+import { toggleSound } from '../audio';
+import { divider, icon, listen, nameOf, portrait, sigil, sound } from '../art';
+import { resume, fame } from '../save';
+import { invited, challengeName } from '../challenge';
+import { guide } from './game/guide';
 
 export class MainMenu implements Screen {
-  private readonly container: HTMLDivElement;
-  private readonly tooltip: Tooltip;
-  private readonly subtitle: HTMLParagraphElement;
-  private readonly actions: HTMLDivElement;
-  private readonly options: MainMenuOptions;
-  private soundTooltipUnsub: (() => void) | null = null;
-
-  constructor(options: MainMenuOptions) {
-    this.options = options;
-    this.container = document.createElement('div');
-    this.container.className = 'screen screen--start';
-    this.tooltip = new Tooltip();
-
-    const menu = document.createElement('div');
-    menu.className = 'menu';
-
-    const title = document.createElement('h1');
-    title.className = 'menu__title';
-    title.textContent = 'Ashen-Hallow';
-
-    this.subtitle = document.createElement('p');
-    this.subtitle.className = 'menu__subtitle';
-    this.subtitle.textContent = 'Command your warhost and survive the haunted battlefield.';
-
-    let soundButton: Button;
-    const updateSoundUi = (enabled: boolean): void => {
-      soundButton.setText(enabled ? 'Audio: On' : 'Audio: Off');
-      soundButton.toggleClass('btn--sound-on', enabled);
-      soundButton.toggleClass('btn--sound-off', !enabled);
-      soundButton.getElement().setAttribute('aria-pressed', enabled ? 'true' : 'false');
-      if (this.soundTooltipUnsub) {
-        this.soundTooltipUnsub();
-      }
-      this.soundTooltipUnsub = this.tooltip.bind(soundButton.getElement(), {
-        text: enabled ? 'Audio is on. Click to mute.' : 'Enable music and sound effects.',
-        placement: 'bottom',
-      });
-    };
-    soundButton = new Button({
-      text: 'Audio: Off',
-      variant: 'ghost',
-      className: 'btn--sound',
-      onClick: () => {
-        const enabled = toggleSound();
-        updateSoundUi(enabled);
-      },
+  private el = document.createElement('div');
+  private race: Race = 'HUMAN';
+  private difficulty: Difficulty = fame().games ? 'veteran' : 'pilgrim';
+  private old = resume();
+  private invitation = invited(location.hash);
+  private pending: Vigil | null = null;
+  private start: (run: Vigil, demo?: boolean) => void;
+  private page = 'title';
+  constructor(start: (run: Vigil, demo?: boolean) => void) {
+    this.start = start;
+    this.el.className = 'title-screen';
+    const glow = Array.from(
+      { length: 44 },
+      (_, i) =>
+        '<i style="left:' +
+        ((i * 31) % 99) +
+        '%;animation-delay:-' +
+        i * 0.53 +
+        's;animation-duration:' +
+        (6 + (i % 11)) +
+        's"></i>'
+    ).join('');
+    this.el.innerHTML = `<div class="embers" aria-hidden="true">${glow}</div>
+      <div class="corner">${sound()}</div><main></main>
+      <footer><span>V${CURRENT_VERSION}</span><span class="stamp">Ashen Hallow &nbsp; ◆ &nbsp; ${new Date().getFullYear()}</span></footer>
+      <dialog class="panel"></dialog>`;
+    this.render();
+    listen(this.el, (cmd, el) => this.act(cmd, el));
+    this.el.querySelector('dialog')!.addEventListener('cancel', () => {
+      this.pending = null;
     });
-    soundButton.getElement().setAttribute('aria-label', 'Toggle audio');
-
-    this.actions = document.createElement('div');
-    this.actions.className = 'menu__actions menu__actions--stack';
-
-    menu.appendChild(title);
-    menu.appendChild(this.subtitle);
-    const soundRow = document.createElement('div');
-    soundRow.className = 'menu__sound';
-    soundRow.appendChild(soundButton.getElement());
-    menu.appendChild(soundRow);
-    menu.appendChild(this.actions);
-    updateSoundUi(getSoundEnabled());
-    this.renderLandingActions();
-
-    this.container.appendChild(menu);
   }
-
-  private renderLandingActions(): void {
-    this.subtitle.textContent = 'Command your warhost and survive the haunted battlefield.';
-    this.actions.replaceChildren();
-    this.actions.className = 'menu__actions menu__actions--stack';
-
-    const play = new Button({
-      text: `Play v${CURRENT_VERSION}`,
-      variant: 'primary',
-      className: 'btn--start btn--start-play',
-      onClick: () => this.renderRaceActions(),
-    });
-
-    this.actions.appendChild(play.getElement());
+  private render() {
+    const f = fame(),
+      saved = this.old;
+    const day = dailyRules(new Date().toISOString().slice(0, 10));
+    const main = this.el.querySelector('main')!;
+    main.className = this.page;
+    main.innerHTML =
+      this.page === 'title'
+        ? `
+      <div class="brand">${sigil}<h1>Ashen<br><span>Hallow</span></h1>${divider}</div>
+      <nav class="menu-list">
+        ${this.invitation ? `<button class="primary" data-do="accept">${icon('flag')} Challenge <small>${challengeName(this.invitation)}</small></button>` : ''}
+        ${saved ? `<button class="primary" data-do="resume">${icon('flag')} Continue <small>${nameOf(saved.state.playerRace)} · Round ${saved.state.turn}</small></button>` : ''}
+        <button class="${saved ? 'item' : 'primary'}" data-do="new">${icon('swords')} New game ${!saved ? icon('right') : ''}</button>
+        <button class="item" data-do="daily">${icon('sun')} Daily vigil <small>${f.daily === day.daily ? 'Cleared' : nameOf(day.race)}</small></button>
+        <button class="item" data-do="guide-rules">${icon('book')} Field guide</button>
+        <button class="item" data-do="watch">${icon('eye')} Watch battle</button>
+      </nav>
+      ${f.games ? `<div class="record">${f.wins} victories &nbsp; / &nbsp; ${f.games} campaigns &nbsp; · &nbsp; Best heart ${f.best}</div>` : ''}`
+        : `<button class="back" data-do="back">${icon('back')} Main menu</button>
+      <h2>Choose your warhost</h2>
+      <div class="factions">${(['HUMAN', 'ORC'] as const)
+        .map(
+          (r) => `<button data-do="race-${r}" aria-pressed="${r === this.race}">
+        ${portrait(r === 'HUMAN' ? 'KNIGHT' : 'HOBGOBLIN')}<span><b>${nameOf(r)}</b><small>${r === 'HUMAN' ? 'Hold with iron. Pick off foes at range.' : 'Overrun the line. Raise the fallen.'}</small></span>${r === this.race ? icon('check') : ''}
+      </button>`
+        )
+        .join('')}</div>
+      <p class="eyebrow">Difficulty</p><nav class="tabs">${Object.entries(difficulties)
+        .map(
+          ([id, d]) => `<button aria-pressed="${id === this.difficulty}" data-do="diff-${id}">${d.name}</button>`
+        )
+        .join('')}</nav>
+      <p class="muted">${difficulties[this.difficulty].hint}</p>
+      <button class="primary" data-do="start">${icon('flag')} Enter the Hallow ${icon('right')}</button>`;
   }
-
-  private renderRaceActions(): void {
-    this.subtitle.textContent = 'Choose your race, command your warhost, and survive the haunted battlefield.';
-    this.actions.replaceChildren();
-    this.actions.className = 'menu__actions menu__actions--stack';
-
-    const humanStart = new Button({
-      text: 'Humans',
-      variant: 'primary',
-      className: 'btn--start btn--start-human',
-      onClick: () => this.options.onStartRace('HUMAN'),
-    });
-    const orcStart = new Button({
-      text: 'Orcs',
-      variant: 'secondary',
-      className: 'btn--start btn--start-orc',
-      onClick: () => this.options.onStartRace('ORC'),
-    });
-    const showcase = new Button({
-      text: 'Mobile AI Showcase',
-      variant: 'ghost',
-      className: 'btn--showcase',
-      onClick: this.options.onShowcase,
-    });
-    const back = new Button({
-      text: 'Back',
-      variant: 'ghost',
-      className: 'btn--showcase btn--menu-back',
-      onClick: () => this.renderLandingActions(),
-    });
-
-    this.actions.appendChild(humanStart.getElement());
-    this.actions.appendChild(orcStart.getElement());
-    this.actions.appendChild(showcase.getElement());
-    this.actions.appendChild(back.getElement());
-  }
-
-  public getElement(): HTMLDivElement {
-    return this.container;
-  }
-
-  public destroy(): void {
-    if (this.soundTooltipUnsub) {
-      this.soundTooltipUnsub();
-      this.soundTooltipUnsub = null;
+  private act(cmd: string, el: HTMLElement) {
+    const panel = this.el.querySelector('dialog')!;
+    const [action, value] = cmd.split('-');
+    if (action === 'sound') {
+      toggleSound();
+      el.outerHTML = sound();
+      return;
     }
-    this.tooltip.destroy();
+    if (action === 'guide') {
+      panel.innerHTML = guide(value);
+      if (!panel.open) panel.showModal();
+      return;
+    }
+    if (action === 'close') {
+      panel.close();
+      this.pending = null;
+      return;
+    }
+    if (action === 'resume' && this.old) return this.start(this.old);
+    if (action === 'replace' && this.pending) return this.start(this.pending);
+    const day = dailyRules(new Date().toISOString().slice(0, 10));
+    if (action === 'watch') return this.start(muster(day), true);
+    if (action === 'daily' || action === 'start' || action === 'accept') {
+      if (action === 'daily' && this.old && this.old.rules.daily === day.daily) return this.start(this.old);
+      this.pending = muster(
+        action === 'accept' && this.invitation
+          ? this.invitation
+          : action === 'daily'
+            ? day
+            : { race: this.race, difficulty: this.difficulty, seed: crypto.getRandomValues(new Uint32Array(1))[0] }
+      );
+      if (!this.old) return this.start(this.pending);
+      panel.innerHTML =
+        '<h2>Replace saved game?</h2><p>Your ' +
+        nameOf(this.old.state.playerRace) +
+        ' are on round ' +
+        this.old.state.turn +
+        '. Starting again replaces that campaign.</p><div class="row"><button class="plain" data-do="close">Keep save</button><button class="primary" data-do="replace">Start new game</button></div>';
+      panel.showModal();
+      return;
+    }
+    if (action === 'new' || action === 'back') this.page = action === 'new' ? 'choose' : 'title';
+    if (action === 'race') this.race = value as Race;
+    if (action === 'diff') this.difficulty = value as Difficulty;
+    this.render();
+    if (action === 'race' || action === 'diff')
+      this.el.querySelector<HTMLElement>('[data-do="' + cmd + '"]')?.focus({ preventScroll: true });
+  }
+  public getElement() {
+    return this.el;
+  }
+  public destroy() {
+    this.el.querySelector('dialog')!.close();
   }
 }

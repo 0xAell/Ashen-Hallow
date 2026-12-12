@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+<defs><path id="ray" d="M46 26 50 1l4 25-4-3z M55 25l9-13-3 16z" fill="#e9c48a"/></defs>
+<g><use href="#ray"/><use href="#ray" transform="rotate(45 50 50)"/><use href="#ray" transform="rotate(90 50 50)"/><use href="#ray" transform="rotate(135 50 50)"/><use href="#ray" transform="rotate(180 50 50)"/><use href="#ray" transform="rotate(225 50 50)"/><use href="#ray" transform="rotate(270 50 50)"/><use href="#ray" transform="rotate(315 50 50)"/></g>
+<circle cx="50" cy="50" r="24" fill="#771419" stroke="#e9c48a" stroke-width="2"/><circle cx="49" cy="47" r="20" fill="#170d0f"/>
+<path d="m50 30 5 15 12 5-12 4-5 17-5-17-12-4 12-5z" fill="#fadb9d"/></svg>

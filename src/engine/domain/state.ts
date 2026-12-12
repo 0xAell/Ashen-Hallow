@@ -44,6 +44,7 @@ export interface GameState {
   sfxEventId: number;
   sfxEvents: SfxEvent[];
   battleTimeMs: number;
+  strikes?: import('./events').AttackIntent[];
   result: BattleResult | null;
   lastRoundSummary: RoundSummary | null;
 }
