@@ -69,4 +69,4 @@ npm run dev
 
 ## Credits
 
-Ashen Hallow grew from the [original prototype](https://github.com/ael-dev3/Mechabellum-prototype). The project retains its [Unlicense](LICENSE). The bundled [Cinzel](public/licenses/cinzel.txt) and [Figtree](public/licenses/figtree.txt) fonts carry their own licenses. Development of v0.1 used AI assistance for design, code, testing and original artwork.
+Ashen Hallow grew from the [original formation prototype](https://github.com/0xAell/Mechabellum-prototype). The project retains its [Unlicense](LICENSE). The bundled [Cinzel](public/licenses/cinzel.txt) and [Figtree](public/licenses/figtree.txt) fonts carry their own licenses. Development of v0.1 used AI assistance for design, code, testing and original artwork.
