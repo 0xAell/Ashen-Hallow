@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "postinstall": "node scripts/patch-playwright-semver.mjs",
     "dev": "vite --host 127.0.0.1",
     "build": "tsc && vite build",
     "test:sim": "tsc -p tsconfig.sim.json && node -e \"require('fs').mkdirSync('.sim-dist',{recursive:true});require('fs').writeFileSync('.sim-dist/package.json', JSON.stringify({type:'commonjs'}))\" && node .sim-dist/scripts/testGameplayScenarios.js",
@@ -16,6 +17,7 @@
     "package": "tsc && node scripts/packageGame.mjs"
   },
   "devDependencies": {
+    "playwright-semver": "npm:semver@6.3.2",
     "playwright": "1.66.0",
     "typescript": "~5.9.3",
     "vite": "7.3.8"
