@@ -15,6 +15,7 @@ export interface Overlay {
   hover: CellCoord | null;
   focus: Actor | null;
   fraction: number;
+  strike?: {from: Actor; to: Actor} | null;
   now: number;
 }
 export class CanvasRenderer {
@@ -153,6 +154,37 @@ export class CanvasRenderer {
       } else miniature(c, aim.piece, cell.x + f.width / 2, cell.y + f.height / 2, size(aim.piece), false);
     }
     if (!planning) this.effects.draw(c, t, px);
+    if (ui.strike) this.markStrike(ui.strike.from, ui.strike.to, px);
+    c.restore();
+  }
+
+  // A round origin, dashed path and four target corners also read in grayscale.
+  private markStrike(from: Actor, to: Actor, px: number) {
+    const c = this.ctx, a = center(from), b = center(to);
+    c.save();
+    c.lineWidth = Math.max(1.8 / px, 0.041);
+    c.shadowColor = '#0b0808';
+    c.shadowBlur = 4;
+    c.strokeStyle = '#fff2bb';
+    c.setLineDash([0.18, 0.13]);
+    c.beginPath();
+    c.moveTo(a.x, a.y);
+    c.lineTo(b.x, b.y);
+    c.stroke();
+    c.setLineDash([]);
+    c.strokeStyle = colors[from.team];
+    c.beginPath();
+    c.arc(a.x, a.y, Math.max(0.63, size(from.type)*0.62), 0, tau);
+    c.stroke();
+    const r = Math.max(0.65, size(to.type)*0.65);
+    c.strokeStyle = colors[to.team];
+    c.beginPath();
+    for (const x of [-1,1]) for (const y of [-1,1]) {
+      c.moveTo(b.x + x * r * 0.5, b.y + y * r);
+      c.lineTo(b.x + x * r, b.y + y * r);
+      c.lineTo(b.x + x * r, b.y + y * r * 0.5);
+    }
+    c.stroke();
     c.restore();
   }
 
