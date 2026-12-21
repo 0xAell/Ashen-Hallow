@@ -53,6 +53,8 @@ The game keeps one campaign and a local win record in your browser when storage 
 
 ## Development
 
+[Jillclimb replay · Opening-round tactics](tools/jillclimb/README.md)
+
 Use Node 22.12 or later and npm.
 
 ```sh
