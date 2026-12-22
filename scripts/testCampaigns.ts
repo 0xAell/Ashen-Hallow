@@ -8,7 +8,7 @@ import {
   eclipse,
   type Difficulty,
 } from '../src/engine/game/vigil';
-import { orderAt, price, reinforce, group, issue, roster } from '../src/engine/game/orders';
+import { moveTarget, orderAt, price, reinforce, group, issue, roster } from '../src/engine/game/orders';
 import { gameReducer } from '../src/engine/game/reducer';
 import { getPlacementOffsets, createUnit, getUnitFootprintCells } from '../src/engine/game/unitCatalog';
 import { createBuilding, getBuildingFootprintCells } from '../src/engine/game/buildingCatalog';
@@ -79,6 +79,18 @@ const loanRun = { ...human, state: borrowed };
 const loan = resolve(loanRun, new Recording(loanRun).finish());
 const plain = resolve(human, new Recording(human).finish());
 check(plain.state.gold === loan.state.gold + 1, 'Debt should be paid only once');
+const spentNoLoanRun = { ...human, state: bought };
+const spentWithLoanState = orderAt(orderAt(borrowed, { piece: 'MAGE' }, { x: 17, y: 18 }), { piece: 'ARCHER' }, { x: 16, y: 16 });
+check(spentWithLoanState.gold === 0 && spentWithLoanState.goldDebtNextTurn === 3, 'Borrowed gold should be fully spent');
+const spentNoLoanNext = resolve(spentNoLoanRun, new Recording(spentNoLoanRun).finish());
+const spentWithLoanNext = resolve(
+  { ...human, state: spentWithLoanState },
+  new Recording({ ...human, state: spentWithLoanState }).finish()
+);
+check(
+  spentWithLoanNext.state.gold === spentNoLoanNext.state.gold - 3,
+  'Spent opening loan must still repay the full 3 gold next round'
+);
 const end = new Recording(human).finish();
 const breach = resolve(human, {
   ...end,
@@ -107,6 +119,26 @@ const waiting = stepBattle({ grid: s.grid, units: [ambush, near], buildings: [],
 check(!waiting.strikes.length, 'Flankers were attacked before arriving');
 const orc = muster({ race: 'ORC', difficulty: 'veteran', seed: 1 });
 const g = orc.state.deployments.find((u) => u.type === 'GOBLIN')!;
+const squadMoveOrder = { piece: 'GOBLIN' as const, move: g.id };
+check(moveTarget(orc.state, squadMoveOrder, { x: g.x, y: g.y }) === 'cancel', 'Same squad anchor should cancel');
+check(moveTarget(orc.state, squadMoveOrder, { x: g.x + 1, y: g.y }) === 'commit', 'Overlapping squadmate cell should commit move');
+check(moveTarget(orc.state, squadMoveOrder, { x: 14, y: 13 }) === 'reselect', 'Other friendly unit should reselect');
+const shiftedSquad = orderAt(orc.state, squadMoveOrder, { x: g.x + 1, y: g.y });
+same(
+  group(shiftedSquad, g.id).map((d) => ({ x: d.x - (g.x + 1), y: d.y - g.y })),
+  getPlacementOffsets('GOBLIN'),
+  'Goblin squad failed to shift onto overlapping cells'
+);
+const withGolem = orderAt({ ...orc.state, gold: 10 }, { piece: 'GOLEM' }, { x: 8, y: 13 });
+const golem = withGolem.deployments.find((u) => u.type === 'GOLEM')!;
+const golemMoveOrder = { piece: 'GOLEM' as const, move: golem.id };
+check(moveTarget(withGolem, golemMoveOrder, { x: 8, y: 13 }) === 'cancel', 'Same golem anchor should cancel');
+check(moveTarget(withGolem, golemMoveOrder, { x: 9, y: 13 }) === 'commit', 'Overlapping golem footprint cell should commit move');
+const shiftedGolem = orderAt(withGolem, golemMoveOrder, { x: 9, y: 13 });
+check(
+  shiftedGolem.deployments.find((u) => u.id === golem.id)?.x === 9,
+  'Golem failed to shift by one cell onto overlapping footprint'
+);
 const moved = orderAt(orc.state, { piece: 'GOBLIN', move: g.id }, { x: 4, y: 14 });
 check(moved.gold === orc.state.gold && moved.placementsUsedThisTurn === 0, 'Free movement consumed gold or slot');
 same(

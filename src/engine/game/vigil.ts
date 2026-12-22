@@ -4,7 +4,11 @@ import { createGrid, isPlayerFlankCell } from './grid';
 import { createUnit, getPlacementOffsets } from './unitCatalog';
 import { spawnEnemyUnits } from './enemySpawner';
 import { GAME_CONFIG } from '../config/gameConfig';
-import { deploymentsToPlayerUnitsForBattle, prepareBuildingsForBattle } from './reducerHelpers';
+import {
+  deploymentsToPlayerUnitsForBattle,
+  getBuildingGoldIncome,
+  prepareBuildingsForBattle,
+} from './reducerHelpers';
 import { gameReducer } from './reducer';
 import { consecrate, offering, type Gift } from './oaths';
 
@@ -192,7 +196,9 @@ export function resolve(run: Vigil, end: GameState): Vigil {
   const has = (id: Gift) => run.gifts.includes(id);
   const choices = [2, 5, 8].includes(end.turn) ? offering(run.rules.seed, end.turn, run.gifts) : [];
   const tune = difficulties[run.rules.difficulty];
-  const income = Math.max(0, 6 - end.turn);
+  const dawnIncome = Math.max(6, end.turn);
+  const playerMineIncome = getBuildingGoldIncome(end.buildings, 'PLAYER');
+  const enemyMineIncome = getBuildingGoldIncome(end.buildings, 'ENEMY');
   // Human archers chain kills against packs. Stagger their AI budget on Veteran
   // so the Orc player gets a window to invest in an armored line.
   const enemyBonus =
@@ -208,8 +214,14 @@ export function resolve(run: Vigil, end: GameState): Vigil {
       enemyHp,
       playerHp: Math.min(end.maxHp, playerHp + (has('mercy') ? 2 : 0)),
       placementSlots: has('banner') ? 3 : 2,
-      gold: end.gold + income + tune.income + Number(has('tithe')),
-      enemyGold: Math.max(1, end.enemyGold + income + enemyBonus),
+      gold: Math.max(
+        0,
+        run.state.gold + dawnIncome + playerMineIncome + tune.income + Number(has('tithe')) - run.state.goldDebtNextTurn
+      ),
+      enemyGold: Math.max(
+        1,
+        run.state.enemyGold + dawnIncome + enemyMineIncome + enemyBonus - run.state.enemyGoldDebtNextTurn
+      ),
     },
     run.rules
   );

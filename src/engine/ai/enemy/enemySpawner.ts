@@ -197,6 +197,7 @@ export const spawnEnemyUnits = (params: {
         const x = anchor.x + dx;
         const y = anchor.y + dy;
         if (x < 0 || x >= params.grid.cols || y < 0 || y >= params.grid.rows) return false;
+        if (params.grid.cells[y][x].zone !== 'ENEMY') return false;
         if (
           !isEnemyDeployableCell(
             params.grid,
@@ -509,7 +510,7 @@ export const spawnEnemyUnits = (params: {
     };
 
     for (const unit of params.playerUnits) addFootprint(unit.type, unit);
-    for (const building of params.buildings) {
+    for (const building of nextBuildings) {
       const footprint = getBuildingFootprint(building.type);
       for (let dy = 0; dy < footprint.height; dy++) {
         for (let dx = 0; dx < footprint.width; dx++) {

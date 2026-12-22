@@ -4,7 +4,7 @@ import { getBuildingBlueprint } from './buildingCatalog';
 import { getUnitBlueprint } from './unitCatalog';
 import { getBuildingPlacementIssue, getPlacementIssue } from './reducerHelpers';
 import { getDeploymentUpgradeGroup } from './upgrades';
-import { isEnemyFlankCell } from './grid';
+import { getUnitAt, isEnemyFlankCell } from './grid';
 import { GAME_CONFIG } from '../config/gameConfig';
 import { gameReducer } from './reducer';
 import { getRaceBuildingTypes, getRaceUnitTypes } from './races';
@@ -29,6 +29,15 @@ export const limit = (s: GameState, p: Piece) =>
 export function group(s: GameState, id: number) {
   const d = s.deployments.find((x) => x.id === id);
   return d ? getDeploymentUpgradeGroup(s.deployments, d) : [];
+}
+
+export function moveTarget(s: GameState, order: Order, cell: CellCoord): 'cancel' | 'reselect' | 'commit' {
+  if (order.move == null) return 'commit';
+  const members = group(s, order.move);
+  if (members[0] && cell.x === members[0].x && cell.y === members[0].y) return 'cancel';
+  const unit = getUnitAt(s.units, cell);
+  if (unit && unit.team === 'PLAYER' && !members.some((m) => m.id === unit.id)) return 'reselect';
+  return 'commit';
 }
 
 export function issue(s: GameState, order: Order, cell: CellCoord): string | null {

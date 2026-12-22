@@ -486,7 +486,7 @@ const buildRoundSummary = (params: {
   enemyUnits: summarizeSurvivors(params.units, 'ENEMY'),
 });
 
-const getBuildingGoldIncome = (buildings: readonly GameState['buildings'][number][], team: Team): number =>
+export const getBuildingGoldIncome = (buildings: readonly GameState['buildings'][number][], team: Team): number =>
   buildings.reduce((sum, building) => {
     if (building.team !== team) return sum;
     const stats = getBuildingStats(building.type, building.tier);
