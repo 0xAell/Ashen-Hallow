@@ -1,12 +1,12 @@
 import { GAME_CONFIG } from '../src/engine/config/gameConfig';
 import { actorStats } from '../src/app/ui/screens/game/gameText';
-import { createBuilding, getBuildingBlueprint } from '../src/engine/game/buildingCatalog';
+import { createBuilding, getBuildingBlueprint, getBuildingFootprintCells } from '../src/engine/game/buildingCatalog';
 import { spawnEnemyUnits } from '../src/engine/game/enemySpawner';
-import { isPlayerDeployableCell } from '../src/engine/game/grid';
+import { createGrid, isPlayerDeployableCell } from '../src/engine/game/grid';
 import { createInitialGameState } from '../src/engine/game/initialState';
 import { gameReducer } from '../src/engine/game/reducer';
 import { stepBattle } from '../src/engine/game/simulateBattle';
-import { createUnit, getUnitBlueprint, getUnitMoveCooldownMs } from '../src/engine/game/unitCatalog';
+import { createUnit, getUnitBlueprint, getUnitFootprintCells, getUnitMoveCooldownMs } from '../src/engine/game/unitCatalog';
 import { xpRequiredForTier } from '../src/engine/game/xp';
 import { getUpgradeAllSummary } from '../src/engine/game/upgrades';
 import { getMoveStepToward, keyOf } from '../src/engine/battle/simulationSupport';
@@ -1193,6 +1193,96 @@ runTest('golem death spawns a goblin squad around its death location', () => {
     spawnedGoblins.every(unit => Math.abs(unit.x - doomedGolem.x) + Math.abs(unit.y - doomedGolem.y) <= 3),
     'Spawned goblins should appear around the golem death location.'
   );
+});
+
+runTest('enemy AI never places buildings outside the enemy zone once flanks unlock', () => {
+  const grid = createGrid(12, 12, 4, 2);
+  const filledEnemyZone: DeploymentUnit[] = [];
+  let id = 1;
+  for (let y = 0; y < 4; y++) {
+    for (let x = 4; x < 8; x++) {
+      filledEnemyZone.push({ id: id++, type: 'KNIGHT', x, y, xp: 0, tier: 1 });
+    }
+  }
+
+  const result = spawnEnemyUnits({
+    grid,
+    playerUnits: [],
+    buildings: [],
+    existingEnemyDeployments: filledEnemyZone,
+    nextUnitId: 100,
+    nextBuildingId: 1,
+    rngSeed: 7,
+    turn: 3,
+    enemyGoldDebtNextTurn: 0,
+    enemyGold: 10,
+    enemyUnlockedUnits: {
+      KNIGHT: true,
+      GOBLIN: false,
+      BLOOD_GOBLIN: false,
+      ARCHER: false,
+      SNIPER: false,
+      MAGE: false,
+      BLOOD_MAGE: false,
+      GOLEM: false,
+      HOBGOBLIN: false,
+    },
+    enemyPlacementSlots: 1,
+    enemyNextPlacementSlotCost: 2,
+    enemyRace: 'HUMAN',
+  });
+
+  assertEqual(result.buildings.length, 0, 'Enemy AI must not place buildings in player flank lanes.');
+  assertOk(
+    result.enemyDeployments.length > filledEnemyZone.length,
+    'Enemy AI should still deploy units into unlocked flank lanes.'
+  );
+});
+
+runTest('enemy mirror avoidance preserves newly placed building occupancy', () => {
+  const grid = createGrid(6, 12, 2, 2);
+  for (let seed = 1; seed <= 50; seed++) {
+    const result = spawnEnemyUnits({
+      grid,
+      playerUnits: [createUnit({ id: 1, team: 'PLAYER', type: 'HOBGOBLIN', x: 4, y: 4 })],
+      buildings: [],
+      existingEnemyDeployments: [],
+      nextUnitId: 10,
+      nextBuildingId: 1,
+      rngSeed: seed,
+      turn: 1,
+      enemyGoldDebtNextTurn: 0,
+      enemyGold: 3,
+      enemyUnlockedUnits: {
+        KNIGHT: false,
+        GOBLIN: true,
+        BLOOD_GOBLIN: false,
+        ARCHER: false,
+        SNIPER: false,
+        MAGE: false,
+        BLOOD_MAGE: false,
+        GOLEM: false,
+        HOBGOBLIN: true,
+      },
+      enemyPlacementSlots: 1,
+      enemyNextPlacementSlotCost: 2,
+      enemyRace: 'ORC',
+    });
+
+    const buildingCells = new Set(
+      result.buildings
+        .flatMap(building => getBuildingFootprintCells(building.type, building))
+        .map(cell => keyOf(cell.x, cell.y))
+    );
+    for (const unit of result.enemyUnits) {
+      for (const cell of getUnitFootprintCells(unit.type, unit)) {
+        assertOk(
+          !buildingCells.has(keyOf(cell.x, cell.y)),
+          `Mirror avoidance placed ${unit.type} on top of a newly placed building at ${cell.x},${cell.y} (seed ${seed}).`
+        );
+      }
+    }
+  }
 });
 
 console.log('[done] gameplay regression scenarios passed');

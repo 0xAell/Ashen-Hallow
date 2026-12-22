@@ -10,7 +10,7 @@ import { gameReducer } from '../../../engine/game/reducer';
 import { Recording } from '../../../engine/game/recording';
 import { muster, resolve, swear, type Vigil } from '../../../engine/game/vigil';
 import type { Gift } from '../../../engine/game/oaths';
-import { blueprint, limit, orderAt, price, reinforce, roster, type Order } from '../../../engine/game/orders';
+import { blueprint, limit, moveTarget, orderAt, price, reinforce, roster, type Order } from '../../../engine/game/orders';
 import { share } from '../challenge';
 import { save } from '../save';
 import { icon, button, sound, listen } from '../art';
@@ -404,15 +404,10 @@ export class GameScreen implements Screen {
       return;
     }
     if (this.order && !inspect) {
-      if (this.order.move && a && 'xp' in a && a.id === this.order.move) {
-        this.cancel();
-        return;
-      }
-      if (this.order.move && a && 'xp' in a && a.team === 'PLAYER' && this.order.move !== a.id) {
-        this.select(a);
-        return;
-      }
-      this.commit(orderAt(this.state, this.order, cell));
+      const action = moveTarget(this.state, this.order, cell);
+      if (action === 'cancel') this.cancel();
+      else if (action === 'reselect' && a) this.select(a);
+      else this.commit(orderAt(this.state, this.order, cell));
       return;
     }
     if (a) this.select(a);
