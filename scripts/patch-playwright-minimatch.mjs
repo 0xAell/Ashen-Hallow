@@ -28,9 +28,9 @@ for (const bundle of bundled) {
   const matcher = resolve(modules, "playwright-minimatch");
   const manifest = JSON.parse(readFileSync(resolve(matcher, "package.json"), "utf8"));
   const entry = createRequire(file).resolve("playwright-minimatch");
-  if (manifest.name !== "minimatch" || manifest.version !== "11.0.23" ||
+  if (manifest.name !== "minimatch" || manifest.version !== "11.0.25" ||
       realpathSync(file) !== file || !entry.startsWith(matcher + sep)) {
-    throw new Error("Expected a local Playwright install and minimatch 11.0.23.");
+    throw new Error("Expected a local Playwright install and minimatch 11.0.25.");
   }
 
   const source = readFileSync(file, "utf8");
