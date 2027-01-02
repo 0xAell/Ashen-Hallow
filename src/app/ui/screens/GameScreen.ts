@@ -1,6 +1,7 @@
 import type { Screen } from '../Screen';
 import { CanvasRenderer } from '../../../presentation/rendering/CanvasRenderer';
-import type { Actor } from '../../../presentation/rendering/renderTheme';
+import { highlights, type Highlight } from '../../../engine/game/highlights';
+import { center, type Actor } from '../../../presentation/rendering/renderTheme';
 import { bindRecruitDrag } from '../../../presentation/input/RecruitInput';
 import { bindCanvas } from '../../../presentation/input/CanvasInput';
 import { pieceAt } from '../../../presentation/input/GameCanvasInteractor';
@@ -39,6 +40,8 @@ export class GameScreen implements Screen {
   private saved = false;
   private record?: Recording;
   private cursor = 0;
+  private cuts: Highlight[] = [];
+  private shot: Highlight | null = null;
   private last = 0;
   private painted = 0;
   private frame = 0;
@@ -148,12 +151,7 @@ export class GameScreen implements Screen {
     this.node('.deck').addEventListener('pointerleave', () => this.hideTip());
     this.el.addEventListener('input', (e) => {
       if (this.mode !== 'replay' || !(e.target instanceof HTMLInputElement)) return;
-      this.cursor = e.target.valueAsNumber;
-      this.accumulator = 0;
-      this.paused = true;
-      this.renderer.effects.clear();
-      this.renderClock();
-      this.updatePause();
+      this.seek(e.target.valueAsNumber);
     });
     this.panel.addEventListener('cancel', (e) => {
       if (this.locked) e.preventDefault();
@@ -188,7 +186,8 @@ export class GameScreen implements Screen {
     const s = this.state;
     const focus = this.actor ?? (!this.order ? pieceAt(s, this.hover) : null);
     this.renderer.render(s, {
-      fraction: Math.min(this.accumulator / this.step, 1),
+      fraction: this.shot ? 0.65 : Math.min(this.accumulator / this.step, 1),
+      strike: this.shot,
       now,
       order: this.order,
       focus,
@@ -262,6 +261,10 @@ export class GameScreen implements Screen {
       if (this.run.state.matchResult?.winner === 'PLAYER' && !this.demo) playSfx('VICTORY', 1);
       if (!this.demo) this.saved = save(this.run);
     }
+    this.showShot(null);
+    this.cuts = [];
+    this.el.classList.remove('has-cuts');
+    this.node('.status').innerHTML = '';
     this.mode = 'report';
     this.renderer.effects.clear();
     this.paint(performance.now());
@@ -286,7 +289,8 @@ export class GameScreen implements Screen {
     this.clearSelection();
     this.undo = [];
     this.accumulator = 0;
-    this.paused = false;
+    this.paused = replay;
+    this.node('.paused').hidden = !replay;
     this.mode = replay ? 'replay' : 'combat';
     this.track(!this.reduced.matches);
     if (!replay) this.record = new Recording(this.run);
@@ -305,10 +309,42 @@ export class GameScreen implements Screen {
       replay ? this.record!.frames.length - 1 : 0,
       this.demo
     );
-    this.node('.status').innerHTML = '';
+    if (replay && this.tracking) this.viewport.follow(this.state, 0);
+    this.cuts = replay ? highlights(this.record!.frames) : [];
+    this.el.classList.toggle('has-cuts', this.cuts.length > 0);
+    this.node('.status').innerHTML = views.shots(this.cuts);
     this.renderClock();
     this.canvas.focus({ preventScroll: true });
   }
+  private showShot(shot: Highlight | null) {
+    this.shot = shot;
+    const detail = this.el.querySelector<HTMLElement>('.shot-detail');
+    if (!detail) return;
+    for (const [i,b] of this.el.querySelectorAll('.shots button').entries()) {
+      b.setAttribute('aria-pressed', String(this.cuts[i] === shot));
+    }
+    detail.textContent = shot ? views.describe(shot) : 'Jump to a strike';
+  }
+
+  private seek(index: number, shot: Highlight | null = null) {
+    if (this.mode !== 'replay' || !this.record || !this.record.frames[index]) return;
+    this.clearSelection();
+    this.cursor = index;
+    this.accumulator = 0;
+    this.paused = true;
+    this.renderer.effects.clear();
+    // Rebuild transient battlefield state silently from the last second.
+    const frames = this.record.frames;
+    for (let i = Math.max(1, index - Math.ceil(1000 / this.step)); i <= index; i++) {
+      this.renderer.effects.record(frames[i-1], frames[i]);
+    }
+    this.showShot(shot);
+    if (shot) this.viewport.frameStrike(this.state.grid, center(shot.from), center(shot.to));
+    else if (this.tracking) this.viewport.follow(this.state, 0);
+    this.renderClock();
+    this.updatePause();
+  }
+
   private renderClock() {
     const s = this.state;
     if (window.innerWidth <= 600) this.node('.live').innerHTML = views.forces(s);
@@ -493,8 +529,16 @@ export class GameScreen implements Screen {
       return;
     }
     if (this.mode !== 'plan') {
+      if (action === 'cut') {
+        const shot = this.cuts[Number(value)];
+        if (shot) this.seek(shot.index, shot);
+      }
       if (action === 'pause') {
         this.paused = !this.paused;
+        if (!this.paused) {
+          if (this.shot) this.accumulator = this.step * 0.65;
+          this.showShot(null);
+        }
         this.updatePause();
       }
       if (action === 'speed') {
@@ -587,7 +631,17 @@ export class GameScreen implements Screen {
       this.node('pre').hidden = this.debugCollapsed;
       return;
     }
+    if (this.mode === 'replay' && this.cuts.length && (k === '[' || k === ']')) {
+      e.preventDefault();
+      const current = this.shot ? this.cuts.indexOf(this.shot) : -1;
+      const forward = k === ']';
+      const i = current >= 0 ? (current + (forward ? 1 : -1) + this.cuts.length) % this.cuts.length :
+        forward ? 0 : this.cuts.length - 1;
+      this.seek(this.cuts[i].index, this.cuts[i]);
+      return;
+    }
     if (k === ' ') {
+      if (e.target instanceof HTMLButtonElement && e.target.closest('.shots')) return;
       e.preventDefault();
       if (this.mode === 'plan') this.fight(false);
       else this.el.querySelector<HTMLElement>('[data-do=pause]')?.click();

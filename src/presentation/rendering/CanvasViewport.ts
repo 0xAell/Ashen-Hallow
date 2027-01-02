@@ -95,6 +95,17 @@ export class CanvasViewport {
     };
   }
 
+  // Frame the credited hit, including a target that disappeared on this tick.
+  public frameStrike(grid: GridState, from: CellCoord, to: CellCoord) {
+    const { width, height } = this.sizeCssPx;
+    if (!width || !height) return;
+    const px = Math.min(width / (Math.abs(from.x-to.x)+7), height / (Math.abs(from.y-to.y)+6));
+    const fit = this.getBaseLayout(grid, 0.5).cellSizePx;
+    this.setZoom(grid, Math.min(1.5, px / (2 * fit)));
+    const scale = this.getBaseLayout(grid, this.zoom).cellSizePx;
+    this.setPan(grid, (grid.cols-from.x-to.x) * 0.5 * scale, (grid.rows-from.y-to.y) * 0.5 * scale);
+  }
+
   // Fit the active fight with a stable margin. Ease with elapsed time, independent of frame rate.
   public follow(s: GameState, elapsed: number): void {
     const { width, height } = this.sizeCssPx;

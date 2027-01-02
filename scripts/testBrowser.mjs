@@ -12,7 +12,7 @@ const capture = !!process.env.CAPTURE;
 const view = mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 };
 if (capture) await mkdir('docs/images', { recursive: true });
 async function play(race) {
-  const p = await browser.newPage({ viewport: view, isMobile: mobile, hasTouch: mobile });
+  const p = await browser.newPage({ viewport: view, isMobile: mobile, hasTouch: mobile, reducedMotion: process.env.STILL ? 'reduce' : 'no-preference' });
   if (url.startsWith('file:')) await p.context().setOffline(true);
   p.setDefaultTimeout(4500);
   p.on('pageerror', (err) => failures.push(err.message));
@@ -139,11 +139,38 @@ async function play(race) {
   const result = await read();
   assert.equal(result.state.turn, 2);
   await hit('replay');
+  assert.equal(await p.locator('.paused').isVisible(), true);
+  const cuts = p.locator('.shots button');
+  const total = await cuts.count();
+  assert(total > 0 && total <= 3);
+  for (let i = 0; i < total; i++) {
+    await hit('cut-' + i);
+    assert.equal(await cuts.nth(i).getAttribute('aria-pressed'), 'true');
+    assert.match(await p.locator('.shot-detail').innerText(), /HP/);
+    const stamp = await cuts.nth(i).locator('time').textContent();
+    assert.equal(await p.locator('.timer').textContent(), stamp);
+    assert.equal(await p.locator('.paused').isVisible(), true);
+    const box = await cuts.nth(i).boundingBox();
+    assert(box && box.x >= 0 && box.x + box.width <= view.width && box.y + box.height <= view.height);
+    assert.deepEqual(await read(), result);
+  }
+  if (process.env.REPLAY_CAPTURE) {
+    await p.waitForTimeout(150);
+    await p.screenshot({path: process.env.REPLAY_CAPTURE + '/ashen-' + (mobile ? 'phone-' : 'large-') + race + '.jpg', quality: 93});
+  }
+  await p.keyboard.press(']');
+  assert.equal(await cuts.first().getAttribute('aria-pressed'), 'true');
+  await p.keyboard.press('[');
+  assert.equal(await cuts.last().getAttribute('aria-pressed'), 'true');
+  await hit('pause');
+  await hit('cut-0');
   await p.locator('input[type=range]').evaluate((slider) => {
     slider.value = Math.floor(Number(slider.max) * 0.44);
     slider.dispatchEvent(new Event('input', { bubbles: true }));
   });
+  assert.equal(await p.locator('.shots [aria-pressed="true"]').count(), 0);
   await hit('skip');
+  assert.equal(await cuts.count(), 0);
   assert.deepEqual(await read(), result);
   await hit('next');
   await shot('oaths');

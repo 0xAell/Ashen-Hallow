@@ -14,7 +14,7 @@ Ashen Hallow is a single-player fantasy autobattler. Choose Humans or Orcs, read
 
 1. Pick **New game** and **Pilgrim**. The enemy occupies the red ranks. Your army starts in blue.
 2. Drag a card onto the field or tap the card and a tile. Your first purchase includes the unlock. Use **Recruit** for a suggested hire. Drag troops to rearrange them for free.
-3. Press **Fight**. Pause or change the speed to follow a duel. The battle report lets you rewind and inspect the fight.
+3. Press **Fight**. Pause or change the speed to follow a duel. Choose **Replay** on the report to open a paused timeline. Use the highlighted moments or **[** and **]** to frame the first hit, first kill and biggest credited hit. The ring marks the attacker and the corners mark the target. Scrub for the lead-up. Replaying never spends gold or advances the campaign.
 4. Promote survivors marked ↑. At rounds 2, 5 and 8, choose one of three oaths. Each lasts for the rest of the campaign.
 
 ![Knights hold the line while the Orc ambush approaches from the flank.](docs/images/battle.jpg)
@@ -52,6 +52,14 @@ The game keeps one campaign and a local win record in your browser when storage 
 | Diagnostics | D |
 
 ## Development
+
+### Replay a turning point
+
+![A replay pauses on the largest recorded hit with the source and target marked.](docs/images/replay-cues.jpg)
+
+Use the source build for these replay controls. The linked v0.1.0 download preserves the earlier release. A strike can earn more than one label. The number beside the target’s name is health actually removed, after mitigation and capped by remaining health.
+
+[Jillclimb experiments with opening tactics and replay highlights](tools/jillclimb/README.md)
 
 Use Node 22.12 or later and npm.
 

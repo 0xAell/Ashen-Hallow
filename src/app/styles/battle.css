@@ -1142,3 +1142,59 @@ pre {
     min-height: 38px;
   }
 }
+
+/* Keep replay controls out of the camera crop, even on a narrow field. */
+.arena.fighting.has-cuts {
+  grid-template-rows: var(--nav) minmax(0, 1fr) auto auto;
+}
+.has-cuts .status {
+  padding: 6px 10px;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.shots, .shots button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.shots button {
+  font: 620 14px var(--body, system-ui);
+  background: #161216;
+  border: 1px solid #755c3c;
+  padding: 6px 12px;
+  color: #fbe7c4;
+  min-height: 36px;
+  border-radius: 6px;
+}
+.shots time, .shot-detail {
+  color: #d4ba94;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.shots button[aria-pressed="true"], .shots button:hover {
+  color: #fff2c9;
+  background: #54371e;
+  border-color: var(--gold);
+}
+.has-cuts .paused {
+  top: 3%;
+  padding: 4px 9px;
+  font-size: 14px;
+  pointer-events: none;
+}
+@media (max-width: 790px) {
+  .has-cuts .status { gap: 4px; padding: 4px; }
+  .shots { width: 100%; justify-content: center; gap: 5px; }
+  .shots button { padding: 4px 8px; font-size: 12px; }
+  .shots time { font-size: 11px; }
+  .shot-detail { font-size: 12px; }
+}
+@media (max-width: 480px) {
+  .shots button { flex: 1; flex-direction: column; gap: 1px; min-height: 42px; padding: 4px; }
+}
+@media (max-height: 500px) {
+  .has-cuts .status { flex-wrap: nowrap; }
+  .shots { width: auto; }
+  .shots time { display: none; }
+  .shots button { min-height: 28px; }
+}

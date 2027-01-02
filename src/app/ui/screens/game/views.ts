@@ -11,6 +11,7 @@ import type { Actor } from '../../../../presentation/rendering/renderTheme';
 import { icon, button, sound, portrait, nameOf, coin, divider, sigil } from '../../art';
 import { shareButton } from '../../challenge';
 import { actorStats, formatHp } from './gameText';
+import type { Highlight } from '../../../../engine/game/highlights';
 
 const disabled = (unavailable: boolean) => (unavailable ? 'disabled' : '');
 const signed = (amount: number) => (amount > 0 ? '(−' + formatHp(amount) + ')' : '');
@@ -192,4 +193,22 @@ export function forces(s: GameState) {
       );
     })
     .join('');
+}
+
+export function describe(cut: Highlight) {
+  const who = cut.from.team === 'PLAYER' ? 'Your' : 'Enemy';
+  return who + ' ' + blueprint(cut.from.type).name + ' → ' + blueprint(cut.to.type).name +
+    ' · ' + formatHp(cut.damage) + ' HP' + (cut.kill ? ' · Kill' : '');
+}
+
+export function shots(cuts: Highlight[]) {
+  if (!cuts.length) return '';
+  const buttons = cuts.map((cut, i) => {
+    const time = (cut.ms/1000).toFixed(1) + 's';
+    const label = cut.labels.join(' · ');
+    return '<button data-do="cut-'+i+'" aria-label="'+label+', '+time+', '+describe(cut)+
+      '" aria-pressed="false"><span>'+label+'</span><time>'+time+'</time></button>';
+  });
+  return '<nav class="shots" aria-label="Replay highlights">'+buttons.join('')+
+    '</nav><span class="shot-detail" role="status">Jump to a strike</span>';
 }
